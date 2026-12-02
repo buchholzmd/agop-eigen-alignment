@@ -14,9 +14,6 @@ sweep:
   # (never an integer, so never exactly on a regime boundary such as the EoS threshold at 2)
   optim.lr: [0.15, 0.35, 0.55, 0.75, 0.85, 0.95, 1.05, 1.15, 1.25, 1.45, 1.65, 1.85, 2.15, 2.55, 2.95, 3.55, 4.25, 4.95, 5.65]
 
-# Each layer's sharpness too, to see which layer reaches the edge of stability.
-metrics: {per_layer: true}
-
 limits:
   max_params: 100000000
   max_act_bytes: 4000000000

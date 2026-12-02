@@ -66,9 +66,6 @@ optim:
 metrics:
   num_power_iters: 30
   every: 1
-  # Also each layer's sharpness, geometry/layer{l}_hessian_max_eigval and
-  # layer{l}_ntk_max_eigval_x2: about twice the cost of the Hessian and NTK metrics.
-  per_layer: false
   # The subspace_dist_sq ||sin Theta||_F^2 that counts as recovering span(U), as in the
   # dashboards' best_runs threshold. recovery_depth is the number of top eigenvectors it
   # takes to hold span(U) to within it: r iff recovered.

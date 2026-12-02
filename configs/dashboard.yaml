@@ -82,6 +82,26 @@ groups: &report_groups
         log_y: true
         hline: 2
         text: $\eta\lambda_{\max}(2\Theta_t)$; the dashed line at 2 is the catapult threshold.
+      - metric: geometry/lr_times_layer0_hessian_max_eigval
+        title: First Layer's Preconditioned Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(P_1^{1/2}H_{11}P_1^{1/2})$ for $W_1,b_1$ alone; at most the full sharpness.
+      - metric: geometry/lr_times_layer1_hessian_max_eigval
+        title: Second Layer's Preconditioned Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(P_2^{1/2}H_{22}P_2^{1/2})$ for $W_2,b_2$ alone; at most the full sharpness.
+      - metric: geometry/lr_times_layer0_ntk_max_eigval_x2
+        title: First Layer's Preconditioned NTK Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(\frac2n J_1P_1J_1^\top)$, the first layer's part of the kernel.
+      - metric: geometry/lr_times_layer1_ntk_max_eigval_x2
+        title: Second Layer's Preconditioned NTK Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(\frac2n J_2P_2J_2^\top)$, the second layer's part of the kernel.
   - id: nfa
     title: Neural Feature Ansatz
     preamble: true
