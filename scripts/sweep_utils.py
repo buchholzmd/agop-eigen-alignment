@@ -88,7 +88,8 @@ def lr_grid(cfg):
     s = cfg.get("lr_scan", {})
     lo, hi, num = s.get("lo", 1e-4), s.get("hi", 1.0), s.get("num", 21)
     if s.get("values", "logspace") == "linspace":
-        return [lo + (hi - lo) * i / (num - 1) for i in range(num)]
+        # rounded, so W&B stores 0.75 rather than 0.7500000000000001
+        return [round(lo + (hi - lo) * i / (num - 1), 10) for i in range(num)]
     # log spacing puts the resolution where the regime transitions are: a linear grid
     # over [1e-4, 1] spends ~97% of its points in the diverged regime.
     lg = math.log10

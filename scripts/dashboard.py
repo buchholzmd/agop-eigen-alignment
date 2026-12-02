@@ -83,6 +83,24 @@ DERIVED = {
         r"$\eta\lambda_{\max}(\frac2n JPJ^\top)$, the same in kernel units: it shares its top eigenvalue "
         r"with the Gauss-Newton part of $P^{1/2}H_tP^{1/2}$, so the catapult threshold is again 2. "
         r"Computed by the dashboard from `geometry/ntk_max_eigval_x2`."),
+    "geometry/lr_times_layer0_hessian_max_eigval": (
+        "geometry/layer0_hessian_max_eigval", "lr_absolute",
+        r"$\eta\lambda_{\max}(P_1^{1/2}H_{11}P_1^{1/2})$, the first layer's ($W_1,b_1$) diagonal block of "
+        r"$P^{1/2}H_tP^{1/2}$. It is at most the full sharpness (Cauchy interlacing), and at 2 when the "
+        r"first layer alone is at the edge of stability. Computed by the dashboard from "
+        r"`geometry/layer0_hessian_max_eigval`."),
+    "geometry/lr_times_layer1_hessian_max_eigval": (
+        "geometry/layer1_hessian_max_eigval", "lr_absolute",
+        r"$\eta\lambda_{\max}(P_2^{1/2}H_{22}P_2^{1/2})$, `lr_times_layer0_hessian_max_eigval` for the "
+        r"second layer ($W_2,b_2$). Computed by the dashboard from `geometry/layer1_hessian_max_eigval`."),
+    "geometry/lr_times_layer0_ntk_max_eigval_x2": (
+        "geometry/layer0_ntk_max_eigval_x2", "lr_absolute",
+        r"$\eta\lambda_{\max}(\frac2n J_1P_1J_1^\top)$, the first layer's ($W_1,b_1$) kernel; the layers' "
+        r"kernels sum to $\frac2n JPJ^\top$. Computed by the dashboard from `geometry/layer0_ntk_max_eigval_x2`."),
+    "geometry/lr_times_layer1_ntk_max_eigval_x2": (
+        "geometry/layer1_ntk_max_eigval_x2", "lr_absolute",
+        r"$\eta\lambda_{\max}(\frac2n J_2P_2J_2^\top)$, `lr_times_layer0_ntk_max_eigval_x2` for the second "
+        r"layer ($W_2,b_2$). Computed by the dashboard from `geometry/layer1_ntk_max_eigval_x2`."),
 }
 
 

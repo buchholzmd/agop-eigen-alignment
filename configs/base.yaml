@@ -51,15 +51,28 @@ model:
   width: 512
   depth: 2                      # number of weight layers; 2 => [d, m, 1]
   parameterization: standard    # standard | ntk | mup | spectral
+  # The parameterization of the initialization alone (networks.MLP's weight scales), for
+  # ablations; null = model.parameterization. optim.lr_parameterization is the other half.
+  init_parameterization: null
 
 optim:
-  steps: 5000
+  steps: 10000
   lr_mode: relative   # 'relative' => lr multiplies eta_crit; 'absolute' => lr used as-is
   lr: 2.0             # eta * lambda_0 = 4: eta_crit = 2 / lambda_0
+  # The parameterization of the per-layer learning rates P alone (opt.gd_update), for
+  # ablations; null = model.parameterization. eta_crit and the sharpness follow it.
+  lr_parameterization: null
 
 metrics:
   num_power_iters: 30
   every: 1
+  # Also each layer's sharpness, geometry/layer{l}_hessian_max_eigval and
+  # layer{l}_ntk_max_eigval_x2: about twice the cost of the Hessian and NTK metrics.
+  per_layer: false
+  # The subspace_dist_sq ||sin Theta||_F^2 that counts as recovering span(U), as in the
+  # dashboards' best_runs threshold. recovery_depth is the number of top eigenvectors it
+  # takes to hold span(U) to within it: r iff recovered.
+  recovery_eps: 0.04
 
 wandb:
   enabled: true

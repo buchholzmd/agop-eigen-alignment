@@ -206,21 +206,24 @@ def subspace_angles(A, B):
     }
 
 @jax.jit
-def subspace_depth(eigvecs, dirs, level=0.9):
-    """How far down a spectrum a subspace sits.
+def subspace_depth(eigvecs, dirs, eps):
+    """How far down a spectrum a subspace sits: the smallest K whose top-K eigenspace V_K
+    holds span(dirs) up to eps.
 
     eigvecs : (d, k) orthonormal COLUMNS, eigenvectors by DESCENDING eigenvalue
     dirs    : (d, r) orthonormal COLUMNS spanning the subspace
+    eps     : tolerance on ||sin Theta(dirs, V_K)||_F^2, between 0 and r
 
-    The smallest K whose top-K eigenspace has mean alignment >= level with
-    span(dirs), i.e. sum_{i <= K} ||dirs^T v_i||^2 >= level * r. It is about r
-    when span(dirs) is the top-r eigenspace, and every eigenvector outside
-    span(dirs) with a larger eigenvalue adds one. subspace_angles at k = r reads
-    such an eigenvector as a missing direction; this reads it as depth r + 1.
-    k + 1 means the k eigenvectors given never reach the level.
+    ||sin Theta(dirs, V_K)||_F^2 = r - ||V_K^T dirs||_F^2 = sum_{i > K} ||dirs^T v_i||^2,
+    the mass of span(dirs) on the eigenvectors below K, so the depth is the first K
+    whose tail mass is at most eps. For eps < 1 it is at least r, and exactly r iff
+    subspace_angles' subspace_dist_sq at k = r is at most eps; every eigenvector outside
+    span(dirs) with a larger eigenvalue adds one. Exact containment (eps = 0) needs every
+    eigenvector with any component in span(dirs), K = d in general. k + 1 means the k
+    eigenvectors given never reach eps.
     """
-    captured = jnp.cumsum(((eigvecs.T @ dirs) ** 2).sum(axis=1)) / dirs.shape[1]
-    return 1 + jnp.sum(captured < level)
+    tail = dirs.shape[1] - jnp.cumsum(((eigvecs.T @ dirs) ** 2).sum(axis=1))
+    return 1 + jnp.sum(tail > eps)
 
 @jax.jit
 def directional_strength(A, dirs):

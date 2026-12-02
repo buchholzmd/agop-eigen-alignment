@@ -25,6 +25,10 @@ from linalg import (align_bases, directional_strength, matrix_cosine, mvp_orthog
                     mvp_power_iteration, hutchinson_trace_estimate, intrinsic_dim, stable_rank,
                     subspace_angles, subspace_depth, wasserstein_1d, nuclear)
 
+def layer_only(P, layer):
+    """P with every other layer's factors zeroed."""
+    return [p if i == layer else jax.tree.map(jnp.zeros_like, p) for i, p in enumerate(P)]
+
 def agop(state, model, X, layers=(0,), **kwargs):
     return nn_agop(state.params, model, X,
                    activations=kwargs.get("activations", None), layers=layers)
@@ -92,7 +96,7 @@ def nfa_alignment(state, **kwargs):
               "agop_rank": alignment["perm"][nfm_rank]}
     result.update({f"nfm_agop_{name}": value
                    for name, value in subspace_angles(M["eigvecs"], G["eigvecs"]).items()})
-    result["nfm_agop_depth"] = subspace_depth(M["all_eigvecs"], G["eigvecs"])
+    result["nfm_agop_depth"] = subspace_depth(M["all_eigvecs"], G["eigvecs"], 0.1 * r)
     return result
 
 def neuron_sparsity(state, model=None, X=None, activations=None, **kwargs):
@@ -168,11 +172,15 @@ def val_loss(state, loss_fn, X_val, y_val, **kwargs):
     outputs = jax.vmap(lambda x: state.apply_fn(state.params, x))(X_val)
     return {"value": loss_fn(outputs, y_val).mean()}
 
-def ntk_eigs(state, model, X, num_power_iters, rng, **kwargs):
+def ntk_eigs(state, model, X, num_power_iters, rng, layer=None, **kwargs):
     """Top eigenvalue of the NTK the optimizer sees, (1/n) J P J^T with P its per-layer
     learning rates (opt.lr_multipliers): (1/n) J J^T for standard parameterization.
-    The eigenvector is not kept: one per step is n floats held for the whole run."""
+    With layer, that layer's kernel (1/n) J_l P_l J_l^T alone; the layers' kernels sum
+    to the full one. The eigenvector is not kept: one per step is n floats held for the
+    whole run."""
     P = lr_multipliers(state.params, state.parameterization)
+    if layer is not None:
+        P = layer_only(P, layer)
     eigval, _ = mvp_power_iteration(
         lambda v: nvp(state.params, model, X, v, P),
         X.shape[0],
@@ -181,12 +189,17 @@ def ntk_eigs(state, model, X, num_power_iters, rng, **kwargs):
     )
     return {"max_eigvals": eigval}
 
-def hessian_eigs(state, loss_fn, X, y, num_power_iters, rng, **kwargs):
+def hessian_eigs(state, loss_fn, X, y, num_power_iters, rng, layer=None, **kwargs):
     """Top eigenvalue of the Hessian the optimizer sees, P^1/2 H P^1/2 with P its
     per-layer learning rates (opt.lr_multipliers): H for standard parameterization.
-    GD with step lr is stable iff lr times it is below 2. The eigenvector is not kept:
-    one per step is every parameter, 2 GB per 1000 steps at d=128, m=4096."""
-    s = jnp.sqrt(jax.flatten_util.ravel_pytree(lr_multipliers(state.params, state.parameterization))[0])
+    GD with step lr is stable iff lr times it is below 2. With layer, that layer's
+    diagonal block P_l^1/2 H_ll P_l^1/2 alone, whose top eigenvalue is at most the full
+    one (Cauchy interlacing). The eigenvector is not kept: one per step is every
+    parameter, 2 GB per 1000 steps at d=128, m=4096."""
+    P = lr_multipliers(state.params, state.parameterization)
+    if layer is not None:
+        P = layer_only(P, layer)
+    s = jnp.sqrt(jax.flatten_util.ravel_pytree(P)[0])
 
     eigval, _ = mvp_power_iteration(
             lambda v: s * _hvp_flat(
@@ -309,13 +322,14 @@ def egop_alignment(state, target_egop, egop_eigvals, egop_eigvecs, num_power_ite
         "rank_egop":                rank,
     }
 
-def subspace_recovery(state, target_dirs, target_strength, **kwargs):
+def subspace_recovery(state, target_dirs, target_strength, recovery_eps, **kwargs):
     """The NFM and the AGOP against span(U), by eigenvectors and by energy.
 
     target_dirs     : (d, r) the target directions as COLUMNS, i.e. U.T.
     target_strength : (r,) directional_strength(G*, U.T), the share of the
                       target AGOP along each direction. It sums to 1, is fixed
                       for a run, and is computed once in run_one.
+    recovery_eps    : the subspace_dist_sq that counts as recovered (metrics.recovery_eps).
 
     Two halves of the same question. subspace_angles asks whether u_X lies in
     the top-r eigenspace and ignores eigenvalues entirely; directional_strength
@@ -329,15 +343,19 @@ def subspace_recovery(state, target_dirs, target_strength, **kwargs):
 
     The angles see the top-r eigenspace only, so one eigenvector outside
     span(U) with a large eigenvalue reads as a missing direction. subspace_depth
-    reads every eigenvector and says how many it takes to hold span(U).
+    reads every eigenvector and says how many it takes to hold span(U): depth to
+    within 0.1 r, and recovery_depth to within recovery_eps, which is r iff
+    subspace_dist_sq counts as recovered.
     """
+    r = target_dirs.shape[1]
     result = {}
     for name, eigs, matrix in (
             ("nfm",  kwargs["nfm_eigs"],  kwargs["nfm"]),
             ("agop", kwargs["agop_eigs"], kwargs["agop"]["layer1_agop"])):
         result.update({f"{name}_{key}": value
                        for key, value in subspace_angles(eigs["eigvecs"], target_dirs).items()})
-        result[f"{name}_depth"] = subspace_depth(eigs["all_eigvecs"], target_dirs)
+        result[f"{name}_depth"] = subspace_depth(eigs["all_eigvecs"], target_dirs, 0.1 * r)
+        result[f"{name}_recovery_depth"] = subspace_depth(eigs["all_eigvecs"], target_dirs, recovery_eps)
         strength = directional_strength(matrix, target_dirs)
         # Reported relative to the target, so 1 means matched for every X. The
         # target's own share is used, NOT its X-th eigenvalue: the rows of U are

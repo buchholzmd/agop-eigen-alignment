@@ -55,9 +55,11 @@ def build_model(cfg, rng):
     d, m = get_in(cfg, "data.d"), get_in(cfg, "model.width")
     layer_shapes = [d] + [m] * (get_in(cfg, "model.depth") - 1) + [1]
     pz = get_in(cfg, "model.parameterization")
-    model = MLP(layer_shapes, parameterization=pz, rng=rng)
+    init_pz = get_in(cfg, "model.init_parameterization") or pz
+    lr_pz = get_in(cfg, "optim.lr_parameterization") or pz
+    model = MLP(layer_shapes, parameterization=init_pz, rng=rng)
     state = TrainState.create(apply_fn=model.apply_fn, params=model.params,
-                              update_fn=gd_update, parameterization=pz)
+                              update_fn=gd_update, parameterization=lr_pz)
     return model, state, state.params
 
 
@@ -98,11 +100,16 @@ def make_metrics_config(cfg, model, X, y, loss_fn, rng, X_val=None, y_val=None,
         metrics_config["target"]   = {"fn": metrics.target_alignment,
                                       "args": (target_agop, target_eigvals, target_eigvecs, U.T)}
         metrics_config["subspace"] = {"fn": metrics.subspace_recovery,
-                                      "args": (U.T, directional_strength(target_agop, U.T))}
+                                      "args": (U.T, directional_strength(target_agop, U.T),
+                                               get_in(cfg, "metrics.recovery_eps"))}
     if target_egop is not None:
         metrics_config["egop"] = {"fn": metrics.egop_alignment,
                                   "args": (target_egop, egop_eigvals, egop_eigvecs,
                                            50*num_power_iters, rng)}
+    if get_in(cfg, "metrics.per_layer"):
+        for l in range(get_in(cfg, "model.depth")):
+            metrics_config[f"ntk_layer{l}"]     = {"fn": metrics.ntk_eigs,     "args": (model, X, num_power_iters, rng, l)}
+            metrics_config[f"hessian_layer{l}"] = {"fn": metrics.hessian_eigs, "args": (loss_fn, X, y, num_power_iters, rng, l)}
     return metrics_config
 
 def run_one(cfg, log_wandb=None, run=None):
@@ -259,13 +266,19 @@ def log_run_to_wandb(out, run=None):
             "subspace/nfm_sin_max":          float(m["subspace"]["nfm_sin_max"][t]),
             "subspace/nfm_subspace_dist_sq": float(m["subspace"]["nfm_subspace_dist_sq"][t]),
             "subspace/nfm_depth":            int(m["subspace"]["nfm_depth"][t]),
+            "subspace/nfm_recovery_depth":   int(m["subspace"]["nfm_recovery_depth"][t]),
             "subspace/agop_mean_alignment":  float(m["subspace"]["agop_mean_alignment"][t]),
             "subspace/agop_sin_max":         float(m["subspace"]["agop_sin_max"][t]),
             "subspace/agop_subspace_dist_sq": float(m["subspace"]["agop_subspace_dist_sq"][t]),
             "subspace/agop_depth":           int(m["subspace"]["agop_depth"][t]),
+            "subspace/agop_recovery_depth":  int(m["subspace"]["agop_recovery_depth"][t]),
             "subspace/nfm_total_strength":   float(m["subspace"]["nfm_total_strength"][t]),
             "subspace/agop_total_strength":  float(m["subspace"]["agop_total_strength"][t]),
         }
+        for l in range(get_in(cfg, "model.depth")):
+            if f"hessian_layer{l}" in m:
+                row[f"geometry/layer{l}_hessian_max_eigval"] = float(m[f"hessian_layer{l}"]["max_eigvals"][t])
+                row[f"geometry/layer{l}_ntk_max_eigval_x2"]  = 2.0 * float(m[f"ntk_layer{l}"]["max_eigvals"][t])
         # Per index X, one metric at a time so each family's panels stay together.
         # X is the target direction u_X for align_dir / strength_ratio, the target
         # AGOP eigenvector v*_X for align_true / rank_true, the target EGOP's
