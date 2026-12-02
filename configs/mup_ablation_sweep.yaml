@@ -1,0 +1,22 @@
+extends: base_mup.yaml
+name: mup-ablation-sweep
+
+# Which half of muP recovers span(U) at base_mup's d = 128, n = 8192, m = 512, where standard
+# parameterization does not (NFM 0.34 after 5000 steps): muP's initialization (the output
+# layer's weights at scale 1/m in place of 1/sqrt(m)) and muP's per-layer learning rates
+# P (W1, b1: m, W2: 1/m, b2: 1, in place of all 1), each on its own. (standard, standard) is
+# standard parameterization and (mup, mup) is muP. optim.lr is eta / eta_crit with eta_crit
+# from each run's own P^1/2 H_0 P^1/2, so optim.lr = 1 is every variant's stability limit.
+# The tags still name model.parameterization (mup); the run config holds both halves.
+
+sweep:
+  model.init_parameterization: [standard, mup]
+  optim.lr_parameterization:   [standard, mup]
+
+# eta * lambda_0 = 0.3, 0.7, ..., 7.1: muP's best (0.7 to 1.3) and standard's (about 4),
+# never an integer. Runs that diverge stop at the first non-finite loss.
+lr_scan: {values: linspace, lo: 0.15, hi: 3.55, num: 18}
+
+slurm:
+  time: "24:00:00"
+  array: "0-15%16"

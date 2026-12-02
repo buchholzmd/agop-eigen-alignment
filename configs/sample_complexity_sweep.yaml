@@ -5,12 +5,11 @@ name: sample-complexity-sweep
 # which the NFM and AGOP eigenspaces recover span(U). Everything else is base.yaml's baseline.
 
 sweep:
-  data.d: [32, 64, 128, 256]
-  data.n: [512, 1024, 2048, 4096, 8192, 16384, 32768, 65536, 131072]
-
-# The best standard-parameterization runs so far sit at 1.5-3.3 eta_crit; 0.5 and 1.0
-# are the no-catapult controls.
-lr_scan: {values: linspace, lo: 0.5, hi: 3.0, num: 6}
+  data.d: [4, 16, 32, 64, 128, 256, 512, 1024]
+  data.n: [512, 724, 1024, 1448, 2048, 2896, 4096, 5793, 8192, 11585, 16384, 23170, 32768, 46341, 65536, 92682, 131072, 185364, 262144]
+  model.parameterization: [standard, mup]
+  
+lr_scan: {values: linspace, lo: 0.15, hi: 3.55, num: 18}
 
 limits:
   max_params: 100000000
@@ -23,5 +22,5 @@ slurm:
   gpus: nvidia_h100_80gb_hbm3_2g.20gb:1
   cpus_per_task: 3
   mem: 70G
-  time: "6:00:00"
-  array: "0-15%16"
+  time: "24:00:00"
+  array: "0-31%32"

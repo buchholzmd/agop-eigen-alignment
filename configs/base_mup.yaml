@@ -1,0 +1,8 @@
+# configs/base_mup.yaml
+extends: base.yaml
+name: base-mup
+# muP recovers span(U) at d = 128, n = 8192, m = 512 by step 500: NFM 0.005, AGOP 0.003 at
+# eta*lambda_P = 1.3 (local runs, 2026-11-23). Standard parameterization needs n = 32768.
+data:  {d: 128, n: 8192}
+model: {parameterization: mup, width: 512}
+optim: {lr: 0.65}     # eta*lambda_P = 1.3

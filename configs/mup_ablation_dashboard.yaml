@@ -1,0 +1,91 @@
+# The muP ablation dashboard for configs/mup_ablation_sweep.yaml.
+#
+#   python scripts/dashboard.py --spec mup_ablation_dashboard.yaml
+#
+# It builds output/mup_ablation_dashboard/. The section opens with eta_max and the regime of
+# every run, one row per (initialization, learning rates) and one column per learning rate.
+
+title: Which Half of µP Recovers the Index Space
+text: |
+  One W&B sweep over muP's two halves, each on its own: the initialization (the output layer's
+  weights at scale $1/m$ in place of $1/\sqrt m$) and the per-layer learning rates $P$
+  ($W_1,b_1$: $m$; $W_2$: $1/m$; $b_2$: 1, in place of all 1), at $d=128$, $r=4$, $n=8192$,
+  $m=512$, $\alpha^{\ast}=0$, where $\mu$P recovers span($U$) and standard parameterization does
+  not. (standard, standard) is standard parameterization and ($\mu$P, $\mu$P) is $\mu$P. Learning
+  rates are shown as $\eta\lambda_0$ with $\lambda_0=\lambda_{\max}(P^{1/2}H_0P^{1/2})$ for each
+  run's own $P$, so 2 is every variant's stability limit.
+
+wandb: {entity: buchholzmd-team, project: agop-eigen-alignment}
+
+axes:
+  optim.lr:                    {name: "ηλ₀", scale: 2, format: "{:.2f}"}
+  model.init_parameterization: {name: "initialization"}
+  optim.lr_parameterization:   {name: "learning rates"}
+
+groups: &report_groups
+  - id: dynamics
+    title: Loss and Sharpness
+    preamble: true
+    panels:
+      - metric: loss
+        title: Train Loss
+        log_y: true
+        text: $\frac1n\sum_i\big(f(x_i)-y_i\big)^2$ on the training inputs.
+      - metric: geometry/lr_times_hessian_max_eigval
+        title: Step Size times Preconditioned Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(P^{1/2}H_tP^{1/2})$; the dashed line at 2 is the edge of stability.
+      - metric: geometry/lr_times_ntk_max_eigval_x2
+        title: Step Size times Preconditioned NTK Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(\frac2n JPJ^\top)$; the dashed line at 2 is the catapult threshold.
+      - metric: val_loss
+        title: Validation Loss
+        log_y: true
+        text: $\frac{1}{n_{\text{val}}}\sum_i\big(f(x_i)-f^{\ast}(x_i)\big)^2$ on held-out inputs with noiseless labels.
+  - id: subspace
+    title: Subspace Alignment
+    preamble: true
+    panels:
+      - metric: subspace/nfm_subspace_dist_sq
+        title: NFM Distance to Index-Space
+        text: $\Vert\sin\Theta\Vert_F^2$ between $Q_M$ and span($U$), from 0 to $r$.
+      - metric: subspace/agop_subspace_dist_sq
+        title: AGOP Distance to Index-Space
+        text: $\Vert\sin\Theta\Vert_F^2$ between $Q_{G_n}$ and span($U$), from 0 to $r$.
+      - metric: subspace/nfm_recovery_depth
+        title: NFM Recovery Depth
+        log_y: true
+        text: The number of top eigenvectors of $M$ it takes to hold span($U$) to within the recovery threshold, $r$ when recovered.
+      - metric: subspace/agop_recovery_depth
+        title: AGOP Recovery Depth
+        log_y: true
+        text: The number of top eigenvectors of $G_n$ it takes to hold span($U$) to within the recovery threshold, $r$ when recovered.
+  - id: nfa
+    title: Neural Feature Ansatz
+    preamble: true
+    panels:
+      - metric: nfa/nfa_cosine
+        title: NFM/AGOP Cosine Similarity
+        text: $\cos(M,G_n)$, the Neural Feature Ansatz $M\propto G_n$.
+      - metric: nfa/mean_matched_alignment
+        title: NFM/AGOP Matched Eigenvector Alignment
+        text: All $d$ eigenvectors of $M$ matched to all $d$ of $G_n$; the mean overlap of the $r$ best pairs.
+
+sections:
+  - group: mup-ablation-sweep
+    title: µP Ablation
+    text: The initialization and the learning rates against the learning rate.
+    color_by: optim.lr
+    filters: {model.init_parameterization: mup, optim.lr_parameterization: mup}
+    regime_map: true
+    groups: *report_groups
+
+# One video per initialization: a column per learning-rate parameterization, a frame per learning rate.
+videos:
+  - {section: mup-ablation-sweep/dynamics, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, subspace/nfm_subspace_dist_sq],
+     cols: optim.lr_parameterization, time: optim.lr, fixed: {model.init_parameterization: standard}, name: ablation-standard-init}
+  - {section: mup-ablation-sweep/dynamics, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, subspace/nfm_subspace_dist_sq],
+     cols: optim.lr_parameterization, time: optim.lr, fixed: {model.init_parameterization: mup}, name: ablation-mup-init}

@@ -1,0 +1,8 @@
+# configs/base_sp.yaml
+extends: base.yaml
+name: base-sp
+# Standard parameterization's best recovery at d = 128 in sample-complexity-sweep (go7i319d):
+# n = 65536 gives NFM 0.031, AGOP 0.001 at eta*lambda_0 = 4 (n = 131072: 0.024, at twice the cost).
+data:  {d: 128, n: 65536}
+model: {parameterization: standard, width: 512}
+optim: {lr: 1.95}     # eta*lambda_0 = 3.9: next to the best 4, off the integer
