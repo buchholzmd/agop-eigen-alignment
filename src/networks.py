@@ -9,8 +9,9 @@ from utils import RNGKey
 #     return jnp.maximum(0, x)
 
 class MLP:
-    def __init__(self, sizes, params=None, activation=nnx.relu, parameterization='standard', rng=RNGKey(33)):
+    def __init__(self, sizes, params=None, activation=nnx.relu, parameterization='standard', bias=True, rng=RNGKey(33)):
         self.rng = rng
+        self.bias = bias
         self.parameterization = parameterization
         self.activation = activation
 
@@ -63,12 +64,12 @@ class MLP:
                 )
 
             W = jr.normal(w_key, (fan_out, fan_in)) * sigma_w
-            b = jnp.zeros((fan_out,))
-            
-            self.params.append({
-                "weights": W,
-                "bias": b
-            })
+            # Without biases a layer has no "bias" entry at all, so neither training nor the
+            # Hessian and NTK metrics see one.
+            layer = {"weights": W}
+            if self.bias:
+                layer["bias"] = jnp.zeros((fan_out,))
+            self.params.append(layer)
 
         return self.params
 
@@ -79,13 +80,13 @@ class MLP:
         activations = [x]
         
         for i, layer in enumerate(params[init_layer:-1], init_layer):
-            w, b = layer["weights"], layer["bias"]
+            w, b = layer["weights"], layer.get("bias", 0.0)
             x = self.activation(x @ w.T + b)
             
             if return_activations:
                 activations.append(x)
  
-        w, b = params[-1]["weights"], params[-1]["bias"]
+        w, b = params[-1]["weights"], params[-1].get("bias", 0.0)
         
         if return_activations:
             return (x @ w.T + b).squeeze(), tuple(activations)

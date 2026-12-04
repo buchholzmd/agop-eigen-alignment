@@ -133,8 +133,7 @@ def gd_update(params, grads, lr, parameterization="standard"):
     L = len(params)
 
     for layer_idx, (p, g) in enumerate(zip(params, grads)):
-        W, b = p["weights"], p["bias"]
-        gW, gb = g["weights"], g["bias"]
+        W, gW = p["weights"], g["weights"]
 
         fan_out, fan_in = W.shape
 
@@ -165,10 +164,10 @@ def gd_update(params, grads, lr, parameterization="standard"):
                 f"Unknown parameterization: {parameterization}"
             )
         
-        new_params.append({
-            "weights": W - lr * lr_w * gW,
-            "bias":    b - lr * lr_b * gb
-        })
+        new_layer = {"weights": W - lr * lr_w * gW}
+        if "bias" in p:
+            new_layer["bias"] = p["bias"] - lr * lr_b * g["bias"]
+        new_params.append(new_layer)
 
     return new_params
 
