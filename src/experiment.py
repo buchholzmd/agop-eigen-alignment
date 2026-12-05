@@ -57,7 +57,9 @@ def build_model(cfg, rng):
     pz = get_in(cfg, "model.parameterization")
     init_pz = get_in(cfg, "model.init_parameterization") or pz
     lr_pz = get_in(cfg, "optim.lr_parameterization") or pz
-    model = MLP(layer_shapes, parameterization=init_pz, bias=get_in(cfg, "model.bias"), rng=rng)
+    activation = get_in(cfg, "model.activation")
+    model = MLP(layer_shapes, parameterization=init_pz, bias=get_in(cfg, "model.bias"), rng=rng,
+                activation=(lambda x: x) if activation == "linear" else getattr(jax.nn, activation))
     state = TrainState.create(apply_fn=model.apply_fn, params=model.params,
                               update_fn=gd_update, parameterization=lr_pz)
     return model, state, state.params

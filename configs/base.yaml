@@ -51,6 +51,7 @@ model:
   width: 512
   depth: 2                      # number of weight layers; 2 => [d, m, 1]
   bias: true                    # false => no biases in any layer
+  activation: relu              # relu | linear (with bias: false, f(x) = alpha^T W x) | any jax.nn name, e.g. gelu, tanh
   parameterization: standard    # standard | ntk | mup | spectral
   # The parameterization of the initialization alone (networks.MLP's weight scales), for
   # ablations; null = model.parameterization. optim.lr_parameterization is the other half.
