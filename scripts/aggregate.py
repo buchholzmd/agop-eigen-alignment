@@ -4,7 +4,7 @@ For each (parameterization, width) cell:
   * an mp4 stepping through the learning-rate grid, six panels
   * a three-panel split of the losses into monotonic / catapult / diverged
 
-    python scripts/aggregate.py --config subspace_sweep.yaml
+    python scripts/aggregate.py --config sweeps/subspace_sweep.yaml
 """
 import argparse
 import os

@@ -6,10 +6,10 @@ pair and becomes one W&B run. W&B's grid serves every point: there is no early e
 over lr, and a point that fails the config's `limits:` checks is closed at once
 without training, tagged `infeasible`.
 
-    python scripts/run_sweep.py --config full_sweep.yaml --dry-run      # show the sweep, create nothing
-    python scripts/run_sweep.py --config full_sweep.yaml --create       # create it; prints its id last
-    python scripts/run_sweep.py --config full_sweep.yaml --sweep-id ID  # run points until the grid is done
-    python scripts/run_sweep.py --config full_sweep.yaml --sweep-id ID --count 1
+    python scripts/run_sweep.py --config sweeps/full_sweep.yaml --dry-run      # show the sweep, create nothing
+    python scripts/run_sweep.py --config sweeps/full_sweep.yaml --create       # create it; prints its id last
+    python scripts/run_sweep.py --config sweeps/full_sweep.yaml --sweep-id ID  # run points until the grid is done
+    python scripts/run_sweep.py --config sweeps/full_sweep.yaml --sweep-id ID --count 1
 
 scripts/submit.sh runs --create once, then starts SLURM tasks that each run --sweep-id.
 """

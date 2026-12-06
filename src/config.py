@@ -41,8 +41,10 @@ def set_in(cfg, dotted, value):
 def load_config(path, **overrides):
     """Load a YAML config, following `extends`, then apply dotted-key overrides.
 
-        cfg = load_config("lr_sweep.yaml", **{"model.width": 2048})
+        cfg = load_config("sweeps/lr_sweep.yaml", **{"model.width": 2048})
 
+    A relative `path`, and every `extends`, is relative to configs/ (not to the file), so a
+    config in an experiment folder still says `extends: base.yaml`.
     `sweep` is left in the returned dict; call expand() to turn it into a list of configs.
     """
     if not os.path.isabs(path):
