@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wandb-ablation-dashboard"
+version = "0.1.0"
+description = "Interactive, self-contained HTML dashboards and videos from finished W&B sweeps"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["numpy", "pyyaml", "wandb", "matplotlib"]
+
+[project.scripts]
+wandb-ablation-dashboard = "wandb_ablation_dashboard.dashboard:main"
+
+[tool.setuptools]
+packages = ["wandb_ablation_dashboard"]
+
+[tool.setuptools.package-data]
+wandb_ablation_dashboard = ["assets/*"]
