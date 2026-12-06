@@ -1,8 +1,9 @@
-# The (d, n) dashboard, a fork of dashboard.yaml for configs/sample_complexity_sweep.yaml.
+# The (d, n) dashboard, a fork of main.yaml for configs/sample_complexity/sample_complexity_sweep.yaml.
 #
-#   python scripts/dashboard.py --spec sample_complexity_dashboard.yaml
+#   wandb-ablation-dashboard --spec sample_complexity.yaml
 #
-# It builds output/sample_complexity_dashboard/ and ends with the estimate of n*(d).
+# It builds output/sample_complexity/ and ends with the estimate of n*(d).
+extends: _project.yaml
 
 title: Sample Complexity of Subspace Recovery
 text: |
@@ -15,9 +16,7 @@ text: |
   and every run takes 5000 GD steps. Points with $n/d>1024$ were not run. The page ends with $n^{\ast}(d)$, the smallest
   $n$ at which the index space is recovered.
 
-wandb: {entity: buchholzmd-team, project: agop-eigen-alignment}
-
-# As in dashboard.yaml: shown as ηλ₀ = 2 optim.lr, filtered and fixed by optim.lr itself.
+# As in main.yaml: shown as ηλ₀ = 2 optim.lr, filtered and fixed by optim.lr itself.
 axes:
   optim.lr: {name: "ηλ₀", scale: 2, format: "{:.1f}"}
   data.d:   {name: "d"}
@@ -131,7 +130,7 @@ sections:
     filters: {data.d: 128, optim.lr: 2.0}
     groups: *report_groups
 
-# As in dashboard.yaml, with d and n in place of the parameters this sweep holds fixed.
+# As in main.yaml, with d and n in place of the parameters this sweep holds fixed.
 # `sample_complexity` adds, for each of its metrics, the grid of the best run's value at every
 # (d, n), n*(d) (the smallest n that reaches the threshold) and the fit n* = C d^beta. It uses
 # the threshold, `better` and filters above it, so with every lr it is the best lr's n*.

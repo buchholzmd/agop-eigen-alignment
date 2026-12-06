@@ -1,9 +1,10 @@
-# The muP ablation dashboard for configs/mup_ablation_sweep.yaml.
+# The muP ablation dashboard for configs/mup_ablation/mup_ablation_sweep.yaml.
 #
-#   python scripts/dashboard.py --spec mup_ablation_dashboard.yaml
+#   wandb-ablation-dashboard --spec mup_ablation.yaml
 #
-# It builds output/mup_ablation_dashboard/. The section opens with eta_max and the regime of
+# It builds output/mup_ablation/. The section opens with eta_max and the regime of
 # every run, one row per (initialization, learning rates) and one column per learning rate.
+extends: _project.yaml
 
 title: Which Half of µP Recovers the Index Space
 text: |
@@ -14,8 +15,6 @@ text: |
   not. (standard, standard) is standard parameterization and ($\mu$P, $\mu$P) is $\mu$P. Learning
   rates are shown as $\eta\lambda_0$ with $\lambda_0=\lambda_{\max}(P^{1/2}H_0P^{1/2})$ for each
   run's own $P$, so 2 is every variant's stability limit.
-
-wandb: {entity: buchholzmd-team, project: agop-eigen-alignment}
 
 axes:
   optim.lr:                    {name: "ηλ₀", scale: 2, format: "{:.2f}"}

@@ -1,0 +1,115 @@
+# What every dashboard spec of this project shares. Each spec starts with `extends: _project.yaml`
+# and can override any key here; mappings merge key by key. Paths are relative to this file.
+
+# The W&B project to read; --project ENTITY/PROJECT overrides it.
+wandb: {entity: buchholzmd-team, project: agop-eigen-alignment}
+
+# Panel descriptions (`preamble: true`), copied word for word from the README's "W&B metrics".
+metric_docs: {path: ../../README.md, section: "W&B metrics"}
+
+# This project's Python: METRICS, regime(run) and format_value(key, value).
+hooks: hooks.py
+
+# The browser's localStorage key for page comments. Unchanged from scripts/dashboard.py, so
+# comments written before the move still show.
+notes_key: agop-dashboard-notes
+
+# Metric names before the W&B sections were reorganized (README, "W&B metrics")
+aliases:
+  nfa/mean_matched_alignment:     subspace/mean_matched_alignment
+  nfa/wasserstein1_nfm_agop:      spectrum/wasserstein1_nfm_agop
+  agop/agop_cosine:               nfa/agop_cosine
+  agop/agop_nuclear:              nfa/agop_nuclear
+  agop/nuclear_ratio:             nfa/nuclear_ratio
+  agop/agop_stable_rank:          nfa/agop_stable_rank
+  agop/agop_intrinsic_dim:        nfa/agop_intrinsic_dim
+  agop/agop_participation_ratio:  nfa/agop_participation_ratio
+  agop/stable_rank_ratio:         nfa/stable_rank_ratio
+  agop/intrinsic_dim_ratio:       nfa/intrinsic_dim_ratio
+  agop/participation_ratio_ratio: nfa/participation_ratio_ratio
+  agop/wasserstein1_agop_target:  spectrum/wasserstein1_agop_target
+  agop/mean_align_true:           subspace/mean_align_true
+  agop/rayleigh:                  spectrum/rayleigh
+  agop/rayleigh_ratio:            spectrum/rayleigh_ratio
+  agop/align_true:                subspace/align_true
+  agop/rank_true:                 subspace/rank_true    # never nfa/rank_true: those runs hold the inverse permutation
+
+# The labels hooks.regime returns, with their colors. "diverged" runs are left out of y ranges,
+# best runs and video limits, and set eta_max.
+regimes:
+  monotonic: "#5aa9e6"
+  progressive sharpening: "#bc8cff"
+  catapult: "#f5a623"
+  edge of stability: "#7ee787"
+  diverged: "#e5534b"
+
+# The run-config keys behind the dashboard's learning-rate and sample-complexity features.
+keys:
+  lr_axis: optim.lr          # the sweep axis of the learning rate: runs that share every other axis form one lr scan
+  lr: lr_absolute            # eta, shown in hovers and video cells
+  sharpness0: hess_lambda0   # lambda_0 = lambda_max(P^1/2 H_0 P^1/2): eta_max is reported as eta_max * lambda_0
+  d: data.d                  # best_runs.sample_complexity: rows
+  n: data.n                  # best_runs.sample_complexity: columns
+
+# The best-runs table's columns when a spec's best_runs sets none, {key: header}. A key is a
+# run-config key, `regime`, or a panel's metric, shown at its last step. optim.lr's header
+# assumes the axis has `scale: 2`.
+best_run_columns:
+  data.n: '$n$'
+  model.width: '$m$'
+  model.parameterization: param
+  target.alpha: '$\alpha^\ast$'
+  target.terms: target
+  optim.lr: '$\eta\lambda_{\max}(H_0)$'
+  lr_absolute: '$\eta$'
+  hess_lambda0: '$\lambda_{\max}(H_0)$'
+  regime: regime
+  subspace/nfm_subspace_dist_sq: NFM
+  subspace/agop_subspace_dist_sq: AGOP
+  loss: train loss
+  val_loss: val loss
+
+# Curves the dashboard computes instead of reading them from W&B: the logged `metric` times the
+# run-config value `times`. `description` stands in for the README's in a preamble.
+derived:
+  geometry/lr_times_hessian_max_eigval:
+    metric: geometry/hessian_max_eigval
+    times: lr_absolute
+    description: >-
+      $\eta\lambda_{\max}(P^{1/2}H_tP^{1/2})$, the step size in units of the sharpness gradient
+      descent sees, with $P$ its per-layer learning rates ($H_t$ itself for standard
+      parameterization): it is at the edge of stability at 2. Computed by the dashboard from
+      `geometry/hessian_max_eigval`.
+  geometry/lr_times_ntk_max_eigval_x2:
+    metric: geometry/ntk_max_eigval_x2
+    times: lr_absolute
+    description: >-
+      $\eta\lambda_{\max}(\frac2n JPJ^\top)$, the same in kernel units: it shares its top eigenvalue
+      with the Gauss-Newton part of $P^{1/2}H_tP^{1/2}$, so the catapult threshold is again 2.
+      Computed by the dashboard from `geometry/ntk_max_eigval_x2`.
+  geometry/lr_times_layer0_hessian_max_eigval:
+    metric: geometry/layer0_hessian_max_eigval
+    times: lr_absolute
+    description: >-
+      $\eta\lambda_{\max}(P_1^{1/2}H_{11}P_1^{1/2})$, the first layer's ($W_1,b_1$) diagonal block of
+      $P^{1/2}H_tP^{1/2}$. It is at most the full sharpness (Cauchy interlacing), and at 2 when the
+      first layer alone is at the edge of stability. Computed by the dashboard from
+      `geometry/layer0_hessian_max_eigval`.
+  geometry/lr_times_layer1_hessian_max_eigval:
+    metric: geometry/layer1_hessian_max_eigval
+    times: lr_absolute
+    description: >-
+      $\eta\lambda_{\max}(P_2^{1/2}H_{22}P_2^{1/2})$, `lr_times_layer0_hessian_max_eigval` for the
+      second layer ($W_2,b_2$). Computed by the dashboard from `geometry/layer1_hessian_max_eigval`.
+  geometry/lr_times_layer0_ntk_max_eigval_x2:
+    metric: geometry/layer0_ntk_max_eigval_x2
+    times: lr_absolute
+    description: >-
+      $\eta\lambda_{\max}(\frac2n J_1P_1J_1^\top)$, the first layer's ($W_1,b_1$) kernel; the layers'
+      kernels sum to $\frac2n JPJ^\top$. Computed by the dashboard from `geometry/layer0_ntk_max_eigval_x2`.
+  geometry/lr_times_layer1_ntk_max_eigval_x2:
+    metric: geometry/layer1_ntk_max_eigval_x2
+    times: lr_absolute
+    description: >-
+      $\eta\lambda_{\max}(\frac2n J_2P_2J_2^\top)$, `lr_times_layer0_ntk_max_eigval_x2` for the second
+      layer ($W_2,b_2$). Computed by the dashboard from `geometry/layer1_ntk_max_eigval_x2`.

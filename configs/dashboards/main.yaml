@@ -1,10 +1,12 @@
-# Interactive dashboard and videos, built by scripts/dashboard.py from finished W&B sweeps.
+# The subspace-recovery dashboard: one section per sweep in configs/subspace_recovery/.
 #
-#   python scripts/dashboard.py                 # pull (cached), build pages + videos
-#   python scripts/dashboard.py --list          # the project's sweeps and groups
-#   python scripts/dashboard.py --upload        # also log pages and videos to one W&B run
+#   wandb-ablation-dashboard                    # this spec (the project default): pull (cached), build pages + videos
+#   wandb-ablation-dashboard --list             # the project's sweeps and groups
+#   wandb-ablation-dashboard --upload           # also log pages and videos to one W&B run
 #
-# Text fields are Markdown with $...$ and $$...$$ LaTeX.
+# It builds output/main/. The W&B project, aliases, derived curves and best-run columns come from
+# _project.yaml. Text fields are Markdown with $...$ and $$...$$ LaTeX.
+extends: _project.yaml
 
 title: Effect of width, data, parameterization and target on Subspace Recovery
 text: |
@@ -15,30 +17,6 @@ text: |
   $c_k\propto k^{-\alpha^{\ast}}$, except for the axis it varies. Learning rates are shown
   as $\eta\lambda_0$ with $\lambda_0=\lambda_{\max}(H_0)$, the sharpness at initialization:
   catapults start at 2, and every run takes 1000 GD steps.
-
-# The W&B project to read can also specify using --project ENTITY/PROJECT 
-# Without either the entity and project in configs/base.yaml are used.
-wandb: {entity: buchholzmd-team, project: agop-eigen-alignment}
-
-# Metric names before the W&B sections were reorganized (README, "W&B metrics")
-aliases:
-  nfa/mean_matched_alignment:     subspace/mean_matched_alignment
-  nfa/wasserstein1_nfm_agop:      spectrum/wasserstein1_nfm_agop
-  agop/agop_cosine:               nfa/agop_cosine
-  agop/agop_nuclear:              nfa/agop_nuclear
-  agop/nuclear_ratio:             nfa/nuclear_ratio
-  agop/agop_stable_rank:          nfa/agop_stable_rank
-  agop/agop_intrinsic_dim:        nfa/agop_intrinsic_dim
-  agop/agop_participation_ratio:  nfa/agop_participation_ratio
-  agop/stable_rank_ratio:         nfa/stable_rank_ratio
-  agop/intrinsic_dim_ratio:       nfa/intrinsic_dim_ratio
-  agop/participation_ratio_ratio: nfa/participation_ratio_ratio
-  agop/wasserstein1_agop_target:  spectrum/wasserstein1_agop_target
-  agop/mean_align_true:           subspace/mean_align_true
-  agop/rayleigh:                  spectrum/rayleigh
-  agop/rayleigh_ratio:            spectrum/rayleigh_ratio
-  agop/align_true:                subspace/align_true
-  agop/rank_true:                 subspace/rank_true    # never nfa/rank_true: those runs hold the inverse permutation
 
 # How sweep axes are shown. `labels` is a list (one per value, in the sweep's order) or a
 # {value: label} map; values without a label are shown as they are.
@@ -181,7 +159,7 @@ sections:
 # those that pass `filters`, and how many of them reach `threshold`. `better` is the good side of
 # the threshold (below | above). All of these can be changed in the page. `filters` is
 # {column key: value}, e.g. {model.parameterization: standard, target.alpha: 0}. `columns`
-# ({key: header}) defaults to BEST_RUN_COLUMNS in scripts/dashboard.py; a key is a run-config key,
+# ({key: header}) defaults to best_run_columns in _project.yaml; a key is a run-config key,
 # `regime`, or a panel's metric, shown at its last step.
 best_runs:
   metric: subspace/nfm_subspace_dist_sq

@@ -1,9 +1,10 @@
-# The training-regime dashboard for configs/stability_sweep.yaml.
+# The training-regime dashboard for configs/stability/stability_sweep.yaml.
 #
-#   python scripts/dashboard.py --spec stability_dashboard.yaml
+#   wandb-ablation-dashboard --spec stability.yaml
 #
-# It builds output/stability_dashboard/. The section opens with eta_max and the regime of
+# It builds output/stability/. The section opens with eta_max and the regime of
 # every run, one row per (parameterization, width) and one column per learning rate.
+extends: _project.yaml
 
 title: Training Regimes by Parameterization and Width
 text: |
@@ -19,9 +20,7 @@ text: |
   rises into, and ends at, 1.9 or more); catapult (the loss rises and recovers while the
   sharpness falls); progressive sharpening (it ends at $1.25\times$ its start or more); monotonic.
 
-wandb: {entity: buchholzmd-team, project: agop-eigen-alignment}
-
-# As in dashboard.yaml: shown as ηλ₀ = 2 optim.lr, filtered and fixed by optim.lr itself.
+# As in main.yaml: shown as ηλ₀ = 2 optim.lr, filtered and fixed by optim.lr itself.
 axes:
   optim.lr:               {name: "ηλ₀", scale: 2, format: "{:.2f}"}
   model.parameterization: {name: "parameterization"}

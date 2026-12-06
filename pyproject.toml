@@ -22,3 +22,9 @@ dependencies = [
     "ipympl",
     "ipywidgets",
 ]
+
+# The dashboard (wandb-ablation-dashboard/, installed with `pip install -e wandb-ablation-dashboard`).
+[tool.wandb-ablation-dashboard]
+specs = "configs/dashboards"   # where --spec NAME looks
+default = "main.yaml"          # the spec built without --spec
+outputs = "output"             # pages and videos go to output/<spec name>/; runs are cached in output/_dashboard_cache/
