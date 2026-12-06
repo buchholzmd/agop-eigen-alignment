@@ -22,33 +22,47 @@ import metrics
 from config import get_in, run_config, run_name, group_name, run_tags
 
 def build_data(cfg, rng):
-    '''-> X, y, X_val, y_val, U, target_fn, G_star, G_egop.  Sources: multi-index.ipynb cell 4.'''
+    '''-> X, y, X_val, y_val, U, target_fn, G_star, G_egop.  Sources: multi-index.ipynb cell 4.
+
+    X_val and y_val are None without a validation set (data.val_n omitted or 0); U, G_star and G_egop
+    are None for a constant target (target.constant), which has no index space.'''
     n, d, r = get_in(cfg, "data.n"), get_in(cfg, "data.d"), get_in(cfg, "data.r")
     X = jr.normal(rng.next(), (n, d))
 
-    # The multi-index set and coefficients from target.terms and target.alpha; see
-    # multi_index_set for the term syntax.
-    beta, coeffs = multi_index_set(get_in(cfg, "target.terms"), r, get_in(cfg, "target.alpha"))
-    basis, normalize = get_in(cfg, "target.basis"), get_in(cfg, "target.normalize")
+    constant = get_in(cfg, "target.constant")
+    if constant is not None:
+        # f*(x) = constant: its AGOP is zero and it has no index space, so the target, EGOP
+        # and subspace metrics are skipped. data.normalize does not apply.
+        target_fn = lambda x: jnp.float32(constant)
+        y = constant + get_in(cfg, "data.noise") * jr.normal(rng.next(), (n,))
+        U = G_star = G_egop = None
+    else:
+        # The multi-index set and coefficients from target.terms and target.alpha; see
+        # multi_index_set for the term syntax.
+        beta, coeffs = multi_index_set(get_in(cfg, "target.terms"), r, get_in(cfg, "target.alpha"))
+        basis, normalize = get_in(cfg, "target.basis"), get_in(cfg, "target.normalize")
 
-    g = lambda z: poly(beta, coeffs, z, basis=basis, normalize=normalize)
+        g = lambda z: poly(beta, coeffs, z, basis=basis, normalize=normalize)
 
-    X_val = jr.normal(RNGKey(get_in(cfg, "data.val_seed")).next(),
-                      (get_in(cfg, "data.val_n"), d))
+        target_fn, U, y, scale = generate_multi_index_data(
+            g, r=r, X=X, rng=rng,
+            noise=get_in(cfg, "data.noise"),
+            normalize=get_in(cfg, "data.normalize"),
+            return_scale=True,
+        )
 
-    target_fn, U, y, scale = generate_multi_index_data(
-        g, r=r, X=X, rng=rng,
-        noise=get_in(cfg, "data.noise"),
-        normalize=get_in(cfg, "data.normalize"),
-        return_scale=True,
-    )
-    y_val = jax.vmap(target_fn)(X_val)      # noiseless: val_loss -> 0 iff f is recovered
+        # G_star is the target's AGOP on the training inputs; G_egop is its population
+        # EGOP E_x[grad f* grad f*^T], x ~ N(0, I_d), in closed form: grad f*(x) =
+        # U^T grad g(Ux) / scale with Ux ~ N(0, I_r). Both are supported on span(U^T).
+        G_star = agop(target_fn, X)
+        G_egop = gaussian_egop(U, beta, coeffs, basis=basis, normalize=normalize, scale=scale)
 
-    # G_star is the target's AGOP on the training inputs; G_egop is its population
-    # EGOP E_x[grad f* grad f*^T], x ~ N(0, I_d), in closed form: grad f*(x) =
-    # U^T grad g(Ux) / scale with Ux ~ N(0, I_r). Both are supported on span(U^T).
-    G_egop = gaussian_egop(U, beta, coeffs, basis=basis, normalize=normalize, scale=scale)
-    return X, y, X_val, y_val, U, target_fn, agop(target_fn, X), G_egop
+    # The validation set has its own seed, so it is the same in every run, and noiseless
+    # labels: val_loss -> 0 iff f is recovered. data.val_n omitted or 0: no validation set.
+    val_n = cfg["data"].get("val_n")
+    X_val = jr.normal(RNGKey(get_in(cfg, "data.val_seed")).next(), (val_n, d)) if val_n else None
+    y_val = jax.vmap(target_fn)(X_val) if val_n else None
+    return X, y, X_val, y_val, U, target_fn, G_star, G_egop
 
 def build_model(cfg, rng):
     '''-> model, state, params0.  Sources: cells 7, 8, 9.'''
@@ -86,7 +100,6 @@ def make_metrics_config(cfg, model, X, y, loss_fn, rng, X_val=None, y_val=None,
     num_power_iters = get_in(cfg, 'metrics.num_power_iters')
     
     metrics_config = {
-        "val":                 {"fn": metrics.val_loss,          "args": (loss_fn, X_val, y_val)},
         "ntk":                 {"fn": metrics.ntk_eigs,          "args": (model, X, num_power_iters, rng)},
         "hessian":             {"fn": metrics.hessian_eigs,      "args": (loss_fn, X, y, num_power_iters, rng)},
         "sparsity":            {"fn": metrics.neuron_sparsity,   "args": (model, X)},
@@ -98,6 +111,8 @@ def make_metrics_config(cfg, model, X, y, loss_fn, rng, X_val=None, y_val=None,
         "nfa_correlation":     {"fn": metrics.nfa_cosine},
         "nfa_eigen_alignment": {"fn": metrics.nfa_alignment},
     }
+    if X_val is not None:
+        metrics_config["val"] = {"fn": metrics.val_loss, "args": (loss_fn, X_val, y_val)}
     if U is not None:
         metrics_config["target"]   = {"fn": metrics.target_alignment,
                                       "args": (target_agop, target_eigvals, target_eigvecs, U.T)}
@@ -129,12 +144,14 @@ def run_one(cfg, log_wandb=None, run=None):
         lr = lr * eta_crit
 
     r = get_in(cfg, "data.r")
-    target_eigvals, target_eigvecs = jnp.linalg.eigh(G_star)
-    target_eigvals = target_eigvals[::-1][:r]
-    target_eigvecs = target_eigvecs[:, ::-1][:, :r]
-    egop_eigvals, egop_eigvecs = jnp.linalg.eigh(G_egop)
-    egop_eigvals = egop_eigvals[::-1][:r]
-    egop_eigvecs = egop_eigvecs[:, ::-1][:, :r]
+    target_eigvals = target_eigvecs = egop_eigvals = egop_eigvecs = None
+    if U is not None:
+        target_eigvals, target_eigvecs = jnp.linalg.eigh(G_star)
+        target_eigvals = target_eigvals[::-1][:r]
+        target_eigvecs = target_eigvecs[:, ::-1][:, :r]
+        egop_eigvals, egop_eigvecs = jnp.linalg.eigh(G_egop)
+        egop_eigvals = egop_eigvals[::-1][:r]
+        egop_eigvecs = egop_eigvecs[:, ::-1][:, :r]
 
     mc = make_metrics_config(cfg, model, X, y, loss_fn, rng, X_val=X_val, y_val=y_val,
                              U=U, target_agop=G_star,
@@ -176,11 +193,14 @@ def log_run_to_wandb(out, run=None):
         capacity     = n / d,          # samples per ambient dimension
         n_over_r2    = n / r ** 2,     # samples against the target AGOP floor
         n_params     = d * m + 2 * m + 1,
+    )
+    if out["U"] is not None:
         # How far the target's AGOP on the n training inputs is from its population
         # EGOP: fixed per run, so config rather than a logged series.
-        target_agop_egop_cosine        = float(matrix_cosine(out["G_star"], out["G_egop"])),
-        target_agop_egop_nuclear_ratio = float(nuclear(out["G_star"]) / nuclear(out["G_egop"])),
-    )
+        config.update(
+            target_agop_egop_cosine        = float(matrix_cosine(out["G_star"], out["G_egop"])),
+            target_agop_egop_nuclear_ratio = float(nuclear(out["G_star"]) / nuclear(out["G_egop"])),
+        )
 
     if run is None:
         run = wandb.init(entity=get_in(cfg, "wandb.entity"), project=get_in(cfg, "wandb.project"),
@@ -207,7 +227,6 @@ def log_run_to_wandb(out, run=None):
         hessian_max = float(m["hessian"]["max_eigvals"][t])
         row = {
             "loss": float(m["loss"][t]),
-            "val_loss": float(m["val"]["value"][t]),
 
             # Loss geometry. sharpness_ratio crosses 1.0 exactly at the edge of
             # stability, so it IS the EOS plot -- wandb cannot draw a reference
@@ -231,51 +250,58 @@ def log_run_to_wandb(out, run=None):
             # and spectra; nfm_cosine and nfm_egop_cosine compare M with the target's
             # AGOP G* on the training inputs and with its population EGOP.
             "nfa/nfa_cosine":                float(m["nfa_correlation"]["matrix_correlation"][t]),
-            "nfa/nfm_cosine":                float(m["target"]["nfm_cosine"][t]),
-            "nfa/nfm_egop_cosine":           float(m["egop"]["nfm_egop_cosine"][t]),
             "nfa/mean_matched_alignment":    float(m["nfa_eigen_alignment"]["score"][t]),
             "nfa/nfm_agop_mean_alignment":   float(m["nfa_eigen_alignment"]["nfm_agop_mean_alignment"][t]),
             "nfa/nfm_agop_cos_max":          float(m["nfa_eigen_alignment"]["nfm_agop_cos_max"][t]),
             "nfa/nfm_agop_sin_max":          float(m["nfa_eigen_alignment"]["nfm_agop_sin_max"][t]),
             "nfa/nfm_agop_subspace_dist_sq": float(m["nfa_eigen_alignment"]["nfm_agop_subspace_dist_sq"][t]),
             "nfa/nfm_agop_depth":            int(m["nfa_eigen_alignment"]["nfm_agop_depth"][t]),
-            "nfa/wasserstein1_nfm_agop":     float(m["target"]["wasserstein1_nfm_agop"][t]),
-
-            # The learned AGOP G alone, against the target's AGOP G* on the training
-            # inputs, and (egop in the name) against the target's population EGOP
-            # (align_trueX, rank_trueX, align_egopX and rank_egopX are added below).
-            "agop/agop_nuclear":  float(m["target"]["agop_nuclear"][t]),
-            "agop/nuclear_ratio": float(m["target"]["nuclear_ratio"][t]),
-            "agop/egop_nuclear_ratio": float(m["egop"]["egop_nuclear_ratio"][t]),
-            "agop/agop_stable_rank":         float(m["target"]["agop_stable_rank"][t]),
-            "agop/agop_intrinsic_dim":       float(m["target"]["agop_intrinsic_dim"][t]),
-            "agop/agop_participation_ratio": float(m["target"]["agop_participation_ratio"][t]),
-            "agop/stable_rank_ratio":         float(m["target"]["stable_rank_ratio"][t]),
-            "agop/intrinsic_dim_ratio":       float(m["target"]["intrinsic_dim_ratio"][t]),
-            "agop/participation_ratio_ratio": float(m["target"]["participation_ratio_ratio"][t]),
-            "agop/wasserstein1_agop_target":  float(m["target"]["wasserstein1_agop_target"][t]),
-            "agop/agop_cosine":               float(m["target"]["agop_cosine"][t]),
-            "agop/agop_egop_cosine":          float(m["egop"]["agop_egop_cosine"][t]),
-            "agop/agop_egop_frobenius_dist":  float(m["egop"]["agop_egop_frobenius_dist"][t]),
-            "agop/agop_egop_spectral_dist":   float(m["egop"]["agop_egop_spectral_dist"][t]),
-            "agop/mean_align_true":           float(m["target"]["mean_align_true"][t]),
-            "agop/mean_align_egop":           float(m["egop"]["mean_align_egop"][t]),
-
-            # Top-r eigenspaces of M and G against span(U) (align_dirX is added below).
-            "subspace/nfm_mean_alignment":   float(m["subspace"]["nfm_mean_alignment"][t]),
-            "subspace/nfm_cos_max":          float(m["subspace"]["nfm_cos_max"][t]),
-            "subspace/nfm_sin_max":          float(m["subspace"]["nfm_sin_max"][t]),
-            "subspace/nfm_subspace_dist_sq": float(m["subspace"]["nfm_subspace_dist_sq"][t]),
-            "subspace/nfm_depth":            int(m["subspace"]["nfm_depth"][t]),
-            "subspace/nfm_recovery_depth":   int(m["subspace"]["nfm_recovery_depth"][t]),
-            "subspace/agop_mean_alignment":  float(m["subspace"]["agop_mean_alignment"][t]),
-            "subspace/agop_sin_max":         float(m["subspace"]["agop_sin_max"][t]),
-            "subspace/agop_subspace_dist_sq": float(m["subspace"]["agop_subspace_dist_sq"][t]),
-            "subspace/agop_depth":           int(m["subspace"]["agop_depth"][t]),
-            "subspace/agop_recovery_depth":  int(m["subspace"]["agop_recovery_depth"][t]),
-            "subspace/nfm_total_strength":   float(m["subspace"]["nfm_total_strength"][t]),
-            "subspace/agop_total_strength":  float(m["subspace"]["agop_total_strength"][t]),
         }
+        if "val" in m:
+            row["val_loss"] = float(m["val"]["value"][t])
+        # Everything against the target: absent for a constant target, which has no AGOP
+        # and no index space.
+        if "target" in m:
+            row.update({
+                "nfa/nfm_cosine":                float(m["target"]["nfm_cosine"][t]),
+                "nfa/nfm_egop_cosine":           float(m["egop"]["nfm_egop_cosine"][t]),
+                "nfa/wasserstein1_nfm_agop":     float(m["target"]["wasserstein1_nfm_agop"][t]),
+
+                # The learned AGOP G alone, against the target's AGOP G* on the training
+                # inputs, and (egop in the name) against the target's population EGOP
+                # (align_trueX, rank_trueX, align_egopX and rank_egopX are added below).
+                "agop/agop_nuclear":  float(m["target"]["agop_nuclear"][t]),
+                "agop/nuclear_ratio": float(m["target"]["nuclear_ratio"][t]),
+                "agop/egop_nuclear_ratio": float(m["egop"]["egop_nuclear_ratio"][t]),
+                "agop/agop_stable_rank":         float(m["target"]["agop_stable_rank"][t]),
+                "agop/agop_intrinsic_dim":       float(m["target"]["agop_intrinsic_dim"][t]),
+                "agop/agop_participation_ratio": float(m["target"]["agop_participation_ratio"][t]),
+                "agop/stable_rank_ratio":         float(m["target"]["stable_rank_ratio"][t]),
+                "agop/intrinsic_dim_ratio":       float(m["target"]["intrinsic_dim_ratio"][t]),
+                "agop/participation_ratio_ratio": float(m["target"]["participation_ratio_ratio"][t]),
+                "agop/wasserstein1_agop_target":  float(m["target"]["wasserstein1_agop_target"][t]),
+                "agop/agop_cosine":               float(m["target"]["agop_cosine"][t]),
+                "agop/agop_egop_cosine":          float(m["egop"]["agop_egop_cosine"][t]),
+                "agop/agop_egop_frobenius_dist":  float(m["egop"]["agop_egop_frobenius_dist"][t]),
+                "agop/agop_egop_spectral_dist":   float(m["egop"]["agop_egop_spectral_dist"][t]),
+                "agop/mean_align_true":           float(m["target"]["mean_align_true"][t]),
+                "agop/mean_align_egop":           float(m["egop"]["mean_align_egop"][t]),
+
+                # Top-r eigenspaces of M and G against span(U) (align_dirX is added below).
+                "subspace/nfm_mean_alignment":   float(m["subspace"]["nfm_mean_alignment"][t]),
+                "subspace/nfm_cos_max":          float(m["subspace"]["nfm_cos_max"][t]),
+                "subspace/nfm_sin_max":          float(m["subspace"]["nfm_sin_max"][t]),
+                "subspace/nfm_subspace_dist_sq": float(m["subspace"]["nfm_subspace_dist_sq"][t]),
+                "subspace/nfm_depth":            int(m["subspace"]["nfm_depth"][t]),
+                "subspace/nfm_recovery_depth":   int(m["subspace"]["nfm_recovery_depth"][t]),
+                "subspace/agop_mean_alignment":  float(m["subspace"]["agop_mean_alignment"][t]),
+                "subspace/agop_sin_max":         float(m["subspace"]["agop_sin_max"][t]),
+                "subspace/agop_subspace_dist_sq": float(m["subspace"]["agop_subspace_dist_sq"][t]),
+                "subspace/agop_depth":           int(m["subspace"]["agop_depth"][t]),
+                "subspace/agop_recovery_depth":  int(m["subspace"]["agop_recovery_depth"][t]),
+                "subspace/nfm_total_strength":   float(m["subspace"]["nfm_total_strength"][t]),
+                "subspace/agop_total_strength":  float(m["subspace"]["agop_total_strength"][t]),
+            })
         for l in range(get_in(cfg, "model.depth")):
             row[f"geometry/layer{l}_hessian_max_eigval"] = float(m[f"hessian_layer{l}"]["max_eigvals"][t])
             row[f"geometry/layer{l}_ntk_max_eigval_x2"]  = 2.0 * float(m[f"ntk_layer{l}"]["max_eigvals"][t])
@@ -288,25 +314,29 @@ def log_run_to_wandb(out, run=None):
             ("nfa/nfm_agop_align_dir",  m["nfa_eigen_alignment"]["nfm_agop_alignment"], float),
             ("nfa/matched_nfm_rank",    m["nfa_eigen_alignment"]["nfm_rank"],  int),
             ("nfa/matched_agop_rank",   m["nfa_eigen_alignment"]["agop_rank"], int),
-            ("agop/align_true",         m["target"]["align_true"],      float),
-            ("agop/rank_true",          m["target"]["rank_true"],       int),
-            ("agop/align_egop",         m["egop"]["align_egop"],        float),
-            ("agop/rank_egop",          m["egop"]["rank_egop"],         int),
-            ("subspace/align_dir",      m["subspace"]["nfm_alignment"], float),
-            ("subspace/nfm_strength_ratio",  m["subspace"]["nfm_strength_ratio"],  float),
-            ("subspace/agop_strength_ratio", m["subspace"]["agop_strength_ratio"], float),
         )
+        if "target" in m:
+            per_index += (
+                ("agop/align_true",         m["target"]["align_true"],      float),
+                ("agop/rank_true",          m["target"]["rank_true"],       int),
+                ("agop/align_egop",         m["egop"]["align_egop"],        float),
+                ("agop/rank_egop",          m["egop"]["rank_egop"],         int),
+                ("subspace/align_dir",      m["subspace"]["nfm_alignment"], float),
+                ("subspace/nfm_strength_ratio",  m["subspace"]["nfm_strength_ratio"],  float),
+                ("subspace/agop_strength_ratio", m["subspace"]["agop_strength_ratio"], float),
+            )
         for key, series, cast in per_index:
             for j in range(r):
                 row[f"{key}{j}"] = cast(series[t][j])
         wandb.log(row, step=t)
 
     run.summary.update(metrics.run_summary(m, lr))
-    # The constant each strength_ratioX is divided by, logged once so the raw
-    # energy share u_X^T A u_X / tr(A) can be recovered from the ratio.
-    target_strength = directional_strength(out["G_star"], out["U"].T)
-    run.summary.update({f"target_strength{j}": float(target_strength[j]) for j in range(r)})
-    log_directional_slices(out)
+    if out["U"] is not None:
+        # The constant each strength_ratioX is divided by, logged once so the raw
+        # energy share u_X^T A u_X / tr(A) can be recovered from the ratio.
+        target_strength = directional_strength(out["G_star"], out["U"].T)
+        run.summary.update({f"target_strength{j}": float(target_strength[j]) for j in range(r)})
+        log_directional_slices(out)
     run.finish()
     return run
 
