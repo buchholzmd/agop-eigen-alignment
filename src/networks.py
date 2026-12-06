@@ -89,8 +89,8 @@ class MLP:
         w, b = params[-1]["weights"], params[-1].get("bias", 0.0)
         
         if return_activations:
-            return (x @ w.T + b).squeeze(), tuple(activations)
-        return (x @ w.T + b).squeeze()
+            return (x @ w.T + b).squeeze(-1), tuple(activations)
+        return (x @ w.T + b).squeeze(-1)
 
     def predict(self, X):
         return vmap(self.apply_fn, in_axes=(None, 0))(self.params, X)
