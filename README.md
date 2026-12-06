@@ -25,7 +25,7 @@ One paragraph motivating the project. This can be, for example, the paper abstra
 
 **Notation.** $f$ is the network and $f^{\ast}(x)=g(Ux)$ the target, with $u_X$ the X-th row of $U\in\mathbb{R}^{r\times d}$ (see [Specifying the target](#specifying-the-target)). $G_n=\frac1n\sum_i\nabla f(x_i)\nabla f(x_i)^\top$ is the network's AGOP on the $n$ training inputs and $G=\mathbb E_{x\sim\mathcal{N}(0,I_d)}[\nabla f(x)\nabla f(x)^\top]$ its population EGOP. $G_n^{\ast}$ and $G^{\ast}$ are the same two matrices for the target $f^{\ast}$, so the subscript $n$ always marks an average over the training inputs (see [Target EGOP](#target-egop)). All four are $d\times d$; the metrics use $G_n$, $G_n^{\ast}$ and $G^{\ast}$, but not $G$. $M=W^\top W$ is the NFM of the first-layer weights $W\in\mathbb{R}^{m\times d}$. $v_{n,X}$, $v_{n,X}^{\ast}$, $v_X^{\ast}$, $m_X$ are the eigenvectors of $G_n$, $G_n^{\ast}$, $G^{\ast}$, $M$ with the X-th largest eigenvalue ($\lambda_{n,X}$, $\lambda_{n,X}^{\ast}$, $\lambda_X^{\ast}$), and $Q_{G_n},Q_M\in\mathbb{R}^{d\times r}$ hold the top $r$ eigenvectors of $G_n$ and $M$ as columns. $H$ is the training-loss Hessian, and $\eta$ is the absolute learning rate (`lr_absolute` in the run config).
 
-**Sweep targets.** `target_sweep.yaml` crosses information exponent $p$ against additive versus interacting, with $c_k\propto k^{-\alpha^{\ast}}$, $\Vert c\Vert_2=1$, and direction indices mod $r$:
+**Sweep targets.** `subspace_recovery/target_sweep.yaml` crosses information exponent $p$ against additive versus interacting, with $c_k\propto k^{-\alpha^{\ast}}$, $\Vert c\Vert_2=1$, and direction indices mod $r$:
 
 | | $g(z)$ | $p$ | |
 |---|---|---|---|
@@ -130,7 +130,7 @@ The SLURM scripts activate the environment at `~/jax_env`, so keep that path. Jo
 
 ## Running on Fir
 
-Run everything from the repository root. `<SWEEP-NAME>.yaml` is a file in `configs/` (for example `configs/full_sweep.yaml`), and every sweep config extends `configs/base.yaml`, the baseline where the NFM and AGOP recover span($U$), and overrides only what it varies.
+Run everything from the repository root. `<SWEEP-NAME>.yaml` is a config's path under `configs/`, which holds one folder per experiment (for example `subspace_recovery/width_sweep.yaml`; see [Repository structure](#repository-structure)). Every sweep config extends `configs/base.yaml`, the baseline where the NFM and AGOP recover span($U$), and overrides only what it varies. Paths in `--config` and in `extends:` are relative to `configs/`, so a config in any folder says `extends: base.yaml`.
 
 Every sweep runs as a [W&B Sweep](https://docs.coreweave.com/models/sweeps/sweep-config-keys) through one script, `scripts/run_sweep.py`. A *cell* is every sweep axis except the learning rate, and a *point* is one (cell, lr) pair; each point becomes one W&B run. W&B "creates a parallel coordinates plot, a parameter importance plot, and a scatter plot when you start a sweep job" ([Visualize sweep results](https://docs.coreweave.com/models/sweeps/visualize-sweep-results)), and they rank runs by `wandb.sweep_metric`, which defaults to minimizing `val_loss`.
 
@@ -142,8 +142,8 @@ python scripts/run_sweep.py --config <SWEEP-NAME>.yaml --sweep-id ID   # run poi
 
 With `--sweep-id`, `--count N` stops after `N` points. The sweep has one parameter per `sweep:` axis plus `optim.lr` from `lr_scan`, and W&B's grid serves every point:
 
-- **No early exit over learning rates.** Every lr of every cell runs, including those past divergence, so `full_sweep.yaml` is 39,780 points.
-- **Infeasible cells still get points.** A point that fails the `limits:` checks closes at once without training, tagged `infeasible`, with the reason in its `infeasible` summary field. That is 17,442 of `full_sweep.yaml`'s points; filter them out by the tag.
+- **No early exit over learning rates.** Every lr of every cell runs, including those past divergence, so `sweeps/full_sweep.yaml` is 39,780 points.
+- **Infeasible cells still get points.** A point that fails the `limits:` checks closes at once without training, tagged `infeasible`, with the reason in its `infeasible` summary field. That is 17,442 of `sweeps/full_sweep.yaml`'s points; filter them out by the tag.
 - **List-valued axes are swept by index.** `target.terms` appears in the sweep as `target.terms_index`, and the run config still holds the real value under `target.terms`.
 - **Order and retries.** W&B's [open-source grid code](https://github.com/wandb/sweeps/blob/master/src/sweeps/grid_search.py) takes the product over parameter names in sorted order, with the last varying fastest. It counts every run it is given as done, whatever its state, so expect a point killed by the time limit not to be served again.
 - **`job_type` is `sweep`.** A point's run is created before W&B hands over the point, and `job_type` cannot change afterwards, so it is the config's `wandb.job_type` rather than the parameterization. The parameterization is in the run's tags and config.
@@ -156,8 +156,8 @@ For a quick test, run one point on a login node. Login nodes have no GPUs, so fo
 
 ```bash
 source ~/jax_env/bin/activate
-python scripts/run_sweep.py --config dataset_sweep.yaml --create      # note the ID it prints
-JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES="" python scripts/run_sweep.py --config dataset_sweep.yaml --sweep-id <ID> --count 1
+python scripts/run_sweep.py --config subspace_recovery/dataset_sweep.yaml --create      # note the ID it prints
+JAX_PLATFORMS=cpu CUDA_VISIBLE_DEVICES="" python scripts/run_sweep.py --config subspace_recovery/dataset_sweep.yaml --sweep-id <ID> --count 1
 ```
 
 The test run joins the config's W&B group like any other, so delete the test sweep and its runs afterwards.
@@ -408,64 +408,54 @@ These are single numbers per run, set in `wandb.summary` by `run_summary` ([src/
 
 ## Dashboard
 
-`scripts/dashboard.py` turns finished W&B sweeps into interactive pages and videos, as `configs/dashboard.yaml` specifies. It runs locally and only reads runs: it never starts a sweep, an agent or any training. The one thing it can write to W&B is `--upload`.
+The dashboard is [`wandb-ablation-dashboard/`](wandb-ablation-dashboard/), a standalone tool with its own [README](wandb-ablation-dashboard/README.md) for the spec format and every option. It turns finished W&B sweeps into interactive pages and videos, runs locally and only reads runs: it never starts a sweep, an agent or any training. The one thing it can write to W&B is `--upload`. This project's specs are in `configs/dashboards/`, which the `[tool.wandb-ablation-dashboard]` table in `pyproject.toml` points it to.
 
 ```bash
-python scripts/dashboard.py                      # pull the runs (cached), build the pages and videos
-python scripts/dashboard.py --no-videos          # pages only
-python scripts/dashboard.py --spec sample_complexity_dashboard.yaml   # the (d, n) dashboard
-python scripts/dashboard.py --spec stability_dashboard.yaml           # the regime dashboard
-python scripts/dashboard.py --list [TEXT]        # the project's sweeps and groups, filtered by TEXT
-python scripts/dashboard.py --project ENT/PROJ   # read another project
-python scripts/dashboard.py --refresh            # re-download every run
-python scripts/dashboard.py --upload             # also log the pages and videos to one W&B run, sweep-dashboard
-open output/dashboard/dashboard.html             # view (macOS)
+pip install -e wandb-ablation-dashboard                  # once, in the project's environment
+wandb-ablation-dashboard                                 # main.yaml: the subspace-recovery sweeps
+wandb-ablation-dashboard --spec stability.yaml           # the regime dashboard
+wandb-ablation-dashboard --spec mup_ablation.yaml        # which half of µP recovers the index space
+wandb-ablation-dashboard --spec sample_complexity.yaml   # the (d, n) dashboard and n*(d)
+wandb-ablation-dashboard --no-videos                     # pages only
+wandb-ablation-dashboard --list [TEXT]                   # the project's sweeps and groups, filtered by TEXT
+open output/main/dashboard.html                          # view (macOS)
 ```
 
-- **Project.** `--project`, else the spec's `wandb:` block, else `wandb.entity` and `wandb.project` in `configs/base.yaml`.
-- **Runs.** Each section and video names a `sweep` (by name or id), a `group`, or both. A `group` reads every sweep with runs in that W&B group and skips the group's runs that belong to no sweep, such as runs from before the sweeps. When several sweeps match, the one with the newest run is used and the others are printed; `sweeps: all` combines them, keeping the newest run of each point. `--list` shows what there is to choose from.
-- **Sections.** A section's control bar is the run set for all of its panels: one axis colors the curves, and each other axis is filtered to one value or to all of them. Panels plot one metric per run against the step, under a Markdown description that can contain LaTeX. Metrics are named as in [W&B metrics](#wb-metrics), and `aliases` maps a name, or the stem of an indexed family, to the one older runs logged. A panel group with `preamble: true` opens with a list of its panels, each with its title, metric and that metric's description copied word for word from [W&B metrics](#wb-metrics) at build time; a metric that section doesn't describe is left out, with a warning.
-- **Videos** are grids with one row per metric and one column per value of a sweep axis, with one frame per value of another axis (ascending when numeric). `fixed` must pin every remaining axis. A video's `section` says where it is shown: `<section id>/<group id>` (e.g. `width-sweep/generalization`) puts it under that panel group, and `<section id>` at the end of the section. A video with only `section` reads that section's runs; without `section`, a video goes at the end of the section that reads the same runs. A panel group's `id` identifies it, and its `title` is only the label. Each frame shows the current curve, colored by its `regime`, over faint curves for the earlier frames.
-- **Best runs.** A spec with `best_runs:` ends the page with a table of each section's best run for one `metric`, among the runs that pass `filters` and did not diverge, and how many of them reach `threshold`; `better` says whether below or above the threshold is good. The metric, threshold, side and filters can be changed in the page. `columns` defaults to $n$, $m$, parameterization, $\alpha^{\ast}$, target, $\eta\lambda_0$, $\eta$, $\lambda_0$, regime, the NFM and AGOP distances, and the train and validation losses.
-- **Learning rate.** Shown as $\eta\lambda_0$ with $\lambda_0=\lambda_{\max}(P^{1/2}H_0P^{1/2})$: an axis's `scale` multiplies what is shown (with `lr_mode: relative`, `optim.lr` is $\eta\lambda_0/2$, so `scale: 2`), while filters and `fixed` keep the sweep's values. Each section opens with $\eta_{\max}$, the smallest learning rate of an lr scan (the runs that differ only in lr) whose run diverged, and with `regime_map: true` the `regime` of every run, one row per lr scan and one column per learning rate. The dashboard computes `regime` itself, from `loss` and `geometry/hessian_max_eigval`; hovers and video cells show each run's $\eta$. The panels `geometry/lr_times_hessian_max_eigval` ($\eta\lambda_{\max}(P^{1/2}H_tP^{1/2})$) and `geometry/lr_times_ntk_max_eigval_x2` ($\eta\lambda_{\max}(\frac2nJPJ^\top)$) are computed by the dashboard from the logged eigenvalues, and a panel's `hline` draws a dashed line: at 2, the edge of stability and the catapult threshold. In runs from before 2026-11-17 the sharpness of the NTK, $\mu$P and spectral parameterizations is $H$'s, not $P^{1/2}HP^{1/2}$'s, so neither holds for them.
-- **Sample complexity.** `best_runs.sample_complexity` lists metrics, and for each adds the grid of the best run's last value at every $(d, n)$, the estimate $n^{\ast}(d)$ (the smallest $n$ that reaches the threshold, interpolated in $\log n$ around the crossing) and the least-squares fit $n^{\ast}\approx C d^{\beta}$. `configs/sample_complexity_dashboard.yaml` does this for `sample_complexity_sweep.yaml`.
-- **Comments.** Every panel, panel group, video and section has a "+ comment" box that takes Markdown with `$...$` LaTeX. Comments are kept in the browser (localStorage), shared by the combined and section pages. **Export comments** turns them into one Markdown file, to download or copy. It covers only what you commented on: each section's current run set, and each commented panel's title, description and a PNG of the plot as shown, followed by your comment; a commented video adds its current frame. The images are inlined as `data:` URIs, which VS Code, Obsidian and Typora render; GitHub does not.
-- **Checks.** The build stops before rendering anything if the spec does not fit its sweeps: an axis, filter value or `fixed` value that is not on the sweep, an unpinned video axis, or a repeated section id or video name. The message lists the valid values.
-- **Output** goes to `output/<spec name>/`, so `output/dashboard/` for `dashboard.yaml`: `dashboard.html` (every section), `dashboard_<section>.html` (one section each) and `videos/*.mp4`. Every page is self-contained, with its data, libraries and videos inlined, so each opens directly in a browser and can be copied on its own. `--upload` logs each section page as a `wandb.Html` and each video as a `wandb.Video`.
-- **Resolution.** A page keeps, for each curve, its first and last steps, the minimum and maximum of each of 64 step ranges, and the edges of any stretch where it is not finite, each at its own step. So the extremes, such as catapult peaks, are exact and in the right place, and a diverged run's line stops where its values do. The videos use every step.
-- **Cache.** Runs are cached in `output/dashboard/cache/`, shared by every spec. A run is fetched again when its state has changed or is not final, or when an edited alias makes a metric resolve to a different W&B key.
+- **Shared settings.** Every spec starts with `extends: _project.yaml`. `configs/dashboards/_project.yaml` holds the W&B project, the `aliases` for metrics that older runs logged under other names, the regime colors, the run-config keys of $\eta$, $\lambda_0$, $d$ and $n$, and the derived sharpness curves. It also holds the default best-run columns: $n$, $m$, parameterization, $\alpha^{\ast}$, target, $\eta\lambda_0$, $\eta$, $\lambda_0$, regime, the NFM and AGOP distances, and the train and validation losses. Panel preambles copy each metric's description from [W&B metrics](#wb-metrics).
+- **Regimes.** `configs/dashboards/hooks.py` gives each run its `regime` with `classify_regime` from `src/metrics.py`, from `loss` and `geometry/hessian_max_eigval`. It also writes `target.terms` as its Hermite products, such as `h1 + h2`, in the best-runs table.
+- **Learning rate.** Shown as $\eta\lambda_0$ with $\lambda_0=\lambda_{\max}(P^{1/2}H_0P^{1/2})$: an axis's `scale` multiplies what is shown (with `lr_mode: relative`, `optim.lr` is $\eta\lambda_0/2$, so `scale: 2`), while filters and `fixed` keep the sweep's values. Each section opens with $\eta_{\max}$, the smallest learning rate of an lr scan (the runs that differ only in lr) whose run diverged, and with `regime_map: true` the `regime` of every run, one row per lr scan and one column per learning rate. Hovers and video cells show each run's $\eta$. The panels `geometry/lr_times_hessian_max_eigval` ($\eta\lambda_{\max}(P^{1/2}H_tP^{1/2})$) and `geometry/lr_times_ntk_max_eigval_x2` ($\eta\lambda_{\max}(\frac2nJPJ^\top)$) are computed by the dashboard from the logged eigenvalues, and a panel's `hline` draws a dashed line: at 2, the edge of stability and the catapult threshold. In runs from before 2026-11-17 the sharpness of the NTK, $\mu$P and spectral parameterizations is $H$'s, not $P^{1/2}HP^{1/2}$'s, so neither holds for them.
+- **Sample complexity.** `sample_complexity.yaml` adds, for each metric in `best_runs.sample_complexity`, the grid of the best run's last value at every $(d, n)$, the estimate $n^{\ast}(d)$ and the fit $n^{\ast}\approx C d^{\beta}$, for `configs/sample_complexity/sample_complexity_sweep.yaml`.
+- **Output** goes to `output/<spec name>/`, such as `output/main/`, and the runs are cached in `output/_dashboard_cache/`, shared by every spec.
 
 ## Repository structure
 
 ```
 ├── configs/
-│   └── experiment.json
-├── data/
-│   ├── original/
-│   └── processed/
-├── figures/
+│   ├── base.yaml                # the baseline every config extends
+│   ├── base_sp.yaml             # standard-parameterization and µP baselines
+│   ├── base_mup.yaml
+│   ├── orig_exp.yaml            # the original toy configuration, kept so earlier runs stay reproducible
+│   ├── subspace_recovery/       # width, dataset size, parameterization and target sweeps
+│   ├── sample_complexity/       # the (d, n) sweep for n*(d)
+│   ├── stability/               # training regimes by parameterization and width
+│   ├── mup_ablation/            # which half of µP recovers span(U)
+│   ├── catapult/                # the catapult baseline: a scalar linear network
+│   ├── sweeps/                  # the early lr, parameterization, full-grid and subspace sweeps
+│   └── dashboards/              # dashboard specs, with _project.yaml and hooks.py
 ├── notebooks/
-├── output/
+├── output/                      # untracked: SLURM logs, dashboards, videos and caches
 ├── scripts/
-│   ├── run.sh
-│   └── submit_slurm.sh
-└── src/
-    ├── executor.py
-    ├── experiment.py
-    ├── experiment.jl
-    └── utils.py
+│   ├── run_sweep.py             # create or run a config's W&B sweep
+│   ├── sweep_utils.py
+│   ├── submit.sh                # the same on SLURM, with sweep.sbatch
+│   ├── sweep.sbatch
+│   └── aggregate.py             # videos and regime plots from a finished sweep
+├── src/                         # the experiment (experiment.py), configs (config.py), metrics and models
+└── wandb-ablation-dashboard/    # the dashboard, a standalone package
 ```
 
-- `configs/` — JSON files specifying experiment parameters
-- `data/` — Raw data (`original/`) and their polished/organized versions (`processed/`)
-- `figures/` — Generated figures
-- `notebooks/` — Jupyter notebooks for analysis and visualization
-- `output/` — Experiment results (JSON files)
-- `scripts/` — Shell scripts for running experiments locally or on SLURM
-- `src/` — Source code:
-  - `executor.py` — Reads config, selects parameters, and runs the experiment script
-  - `experiment.py` / `experiment.jl` — Main experiment logic (Python/Julia)
-  - `utils.py` — Plotting utilities for LaTeX-compatible figures
+- `configs/` — one folder per experiment, plus the baselines that every config extends; see [Running on Fir](#running-on-fir)
+- `wandb-ablation-dashboard/` — see [Dashboard](#dashboard)
 
 ## Running experiments
 
