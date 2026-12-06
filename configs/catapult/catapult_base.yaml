@@ -1,0 +1,54 @@
+# Catapult experiment configuration: the baseline for the catapult regime for a simple scalar linear network.
+name: catapult-base
+
+data:
+  n: 1
+  d: 1
+  r: 1
+  noise: 0.0
+  normalize: none
+  seed: 33
+
+target:
+  constant: 0.0
+
+model:
+  width: 4096
+  depth: 2
+  bias: false
+  activation: linear
+  parameterization: ntk
+  init_parameterization: null
+
+optim:
+  steps: 100
+  lr_mode: relative
+  lr: 2.0
+  lr_parameterization: null
+
+metrics:
+  num_power_iters: 5
+  every: 1
+  recovery_eps: 1e-7
+
+wandb:
+  enabled: true
+  entity: buchholzmd-team
+  project: agop-eigen-alignment
+  mode: online
+  tags: []
+  notes: ""
+  job_type: sweep
+  sweep_metric: {name: val_loss, goal: minimize}
+
+paths:
+  outputs: output
+  cache: output/_wandb_cache
+
+slurm:
+  account: ""
+  gpus: nvidia_h100_80gb_hbm3_2g.20gb:1
+  cpus_per_task: 3
+  mem: 70G
+  time: "3:00:00"
+  array: "0-63%16"
