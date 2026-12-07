@@ -55,6 +55,7 @@ VENDOR = {
 }
 # Pages keep, for each curve, the min and max of each of BUCKETS step ranges, each at the
 # step where it occurs (plus the first and last steps and the edges of non-finite stretches).
+# A spec's `buckets` overrides it.
 BUCKETS = 64
 TERMINAL = {"finished", "crashed", "failed", "killed"}
 # The regime of a run with none (no `regimes:` color, or no hooks.regime) in videos.
@@ -349,7 +350,7 @@ def video_place(spec, video):
     return next((section_id(s) for s in spec["sections"] if source_key(s) == source_key(video)), None), None
 
 
-VIDEO_KEYS = {"section", "sweep", "group", "sweeps", "rows", "cols", "time", "fixed", "name", "title"}
+VIDEO_KEYS = {"section", "sweep", "group", "sweeps", "rows", "cols", "time", "fixed", "name", "title", "horizon"}
 
 
 def prepare_spec(spec):
@@ -405,6 +406,13 @@ def axis_meta(spec, key, values):
             "values": [p[0] for p in pairs], "labels": [p[1] for p in pairs]}
 
 
+def check_horizon(where, item):
+    """A section's or video's `horizon`, the last step shown, is a positive integer or null."""
+    h = item.get("horizon")
+    if h is not None and (isinstance(h, bool) or not isinstance(h, int) or h < 1):
+        raise SystemExit(f"{where}: horizon must be a positive whole number of steps (or null for all); got {h!r}")
+
+
 def check_spec(spec, pulled):
     """Fail before rendering anything when the spec does not fit the sweeps it reads."""
     def on_axis(where, axes, key, value):
@@ -422,6 +430,7 @@ def check_spec(spec, pulled):
         axes, _ = pulled[source_key(sec)]
         if sec.get("color_by") not in axes:
             raise SystemExit(f"{where}: color_by {sec.get('color_by')!r} is not an axis; axes: {list(axes)}")
+        check_horizon(where, sec)
         for k, v in (sec.get("filters") or {}).items():
             if k == sec["color_by"]:
                 raise SystemExit(f"{where}: {k} is both color_by and a filter")
@@ -457,6 +466,7 @@ def check_spec(spec, pulled):
                              f"sections: {list(sections)}; groups: {paths}")
         if not v.get("rows"):
             raise SystemExit(f"{where}: needs at least one metric in rows")
+        check_horizon(where, v)
         for k in (v.get("cols"), v.get("time")):
             if k not in axes:
                 raise SystemExit(f"{where}: {k!r} is not an axis of its sweeps; axes: {list(axes)}")
@@ -474,14 +484,18 @@ def check_spec(spec, pulled):
 
 # ----------------------------------------------------------------------------- pages
 
-def decimate(y, buckets=BUCKETS):
+def decimate(y, buckets=BUCKETS, split=None):
     """-> (steps, values) with every kept point at its own step.
 
     A curve no longer than 2 * buckets is kept whole. Otherwise this keeps its first and last
     steps, the min and max of each of `buckets` step ranges, and both sides of every switch
     between finite and non-finite values; non-finite points are kept as NaN, which the page
-    draws as a gap.
+    draws as a gap. With `split` (a section's horizon), steps 0 to split and the steps after it
+    are each reduced on their own, so the default view gets every bucket.
     """
+    if split is not None and 0 < split + 1 < len(y):
+        head, tail = decimate(y[:split + 1], buckets), decimate(y[split + 1:], buckets)
+        return np.concatenate([head[0], tail[0] + split + 1]), np.concatenate([head[1], tail[1]])
     y = np.asarray(y, dtype=np.float64)
     finite = np.isfinite(y)
     n = len(y)
@@ -662,13 +676,17 @@ def section_payload(spec, sec, axes, runs, videos, hooks):
     if len(keep) < len(runs):
         print(f"section {title!r}: leaving out {len(runs) - len(keep)} runs with a value off the axes", flush=True)
     steps = max(len(c) for i in keep for c in runs[i]["curves"].values())
+    horizon = sec.get("horizon")                 # the last step shown by default; None for every step
+    if horizon is not None and horizon >= steps - 1:
+        print(f"section {title!r}: horizon {horizon} is not before the last step ({steps - 1}); showing every step", flush=True)
+        horizon = None
     step_dtype = "<u2" if steps <= 65535 else "<u4"
     metrics = {}
     for p in (p for g in sec["groups"] for p in g["panels"]):
         if not any(p["metric"] in runs[i]["curves"] for i in keep):
             print(f"section {title!r}: no run logged {p['metric']!r}; its panel says so", flush=True)
             continue
-        parts = [decimate(runs[i]["curves"][p["metric"]]) if p["metric"] in runs[i]["curves"]
+        parts = [decimate(runs[i]["curves"][p["metric"]], spec.get("buckets", BUCKETS), horizon) if p["metric"] in runs[i]["curves"]
                  else (np.zeros(0, int), np.zeros(0, np.float32)) for i in keep]
         offsets = np.cumsum([0] + [len(s) for s, _ in parts])
         metrics[p["metric"]] = {"s": b64(np.concatenate([s for s, _ in parts]).astype(step_dtype)),
@@ -692,7 +710,7 @@ def section_payload(spec, sec, axes, runs, videos, hooks):
             "step_bytes": 2 if step_dtype == "<u2" else 4, "metrics": metrics, "table": table,
             "regimes": [runs[i].get("regime") for i in keep],
             "groups": [{**g, "id": group_id(g), "text": group_text(spec, g)} for g in sec["groups"]],
-            "defaults": {"color_by": sec["color_by"], "filters": filters}, "videos": videos}
+            "defaults": {"color_by": sec["color_by"], "filters": filters, "horizon": horizon}, "videos": videos}
 
 
 def sha256(path):
@@ -799,12 +817,15 @@ def render_video(spec, video, axes, runs, titles, path, fps=4):
     # catapult peak stays in view while diverging curves leave the top; a linear row stops at the
     # 99th percentile, where a single spike would flatten everything else.
     # A row's `hline` (its panel's) is a dashed reference line, kept inside the limits.
+    # Every curve stops at the video's `horizon` (its last step), when it has one.
+    stop = None if video.get("horizon") is None else video["horizon"] + 1
+    curve = lambda r, m: r["curves"][m][:stop]
     log_rows = {m: titles.get(m, {}).get("log_y", False) for m in rows}
     hlines = {m: titles.get(m, {}).get("hline") for m in rows}
     usable = [r for r in table.values() if r.get("regime") != "diverged"] or list(table.values())
     limits = {}
     for m in rows:
-        parts = [r["curves"][m] for r in usable if m in r["curves"]]
+        parts = [curve(r, m) for r in usable if m in r["curves"]]
         v = np.concatenate(parts) if parts else np.empty(0, np.float32)
         v = v[np.isfinite(v) & ((v > 0) if log_rows[m] else True)]
         if not len(v):
@@ -835,7 +856,8 @@ def render_video(spec, video, axes, runs, titles, path, fps=4):
     handles = [Line2D([], [], color=c, lw=2, label=k) for k, c in colors.items()]
     handles.append(Line2D([], [], color="#8b949e", lw=1, alpha=0.6, label=f"earlier {time_meta['name']}"))
     fig.legend(handles=handles, loc="lower center", ncol=3, frameon=False, fontsize=9)
-    fixed_txt = "   ".join(f"{metas[k]['name']} = {metas[k]['labels'][v]}" for k, v in fixed.items())
+    fixed_txt = "   ".join([f"{metas[k]['name']} = {metas[k]['labels'][v]}" for k, v in fixed.items()]
+                           + ([] if stop is None else [f"steps 0–{stop - 1}"]))
     ylabels = {m: "" for m in rows}          # wrapped to the plot height after a first layout
 
     def draw(t):
@@ -847,12 +869,12 @@ def render_video(spec, video, axes, runs, titles, path, fps=4):
                 for t_prev in range(t):
                     r = table.get((j, t_prev))
                     if r is not None and m in r["curves"]:
-                        ax.plot(r["curves"][m], color="#8b949e", lw=0.7, alpha=0.18)
+                        ax.plot(curve(r, m), color="#8b949e", lw=0.7, alpha=0.18)
                 r = table.get((j, t))
                 if r is not None and m in r["curves"]:
                     reg = r.get("regime")
                     color = colors.get(reg, NO_REGIME_COLOR)
-                    ax.plot(r["curves"][m], color=color, lw=1.6)
+                    ax.plot(curve(r, m), color=color, lw=1.6)
                     if i == 0 and reg:
                         ax.text(0.03, 0.05, reg, transform=ax.transAxes, ha="left", va="bottom",
                                 fontsize=8, color=color)
@@ -966,7 +988,7 @@ def main():
         for v in spec.get("videos") or []:
             target, under = video_place(spec, v)
             sec = ids.get(target, {})
-            v = {"title": sec.get("title", source_label(v)), **v}
+            v = {"title": sec.get("title", source_label(v)), "horizon": sec.get("horizon"), **v}
             path = os.path.join(outdir, "videos", f"{video_name(v)}.mp4")
             info = render_video(spec, v, *pulled[source_key(v)], titles, path)
             with open(path, "rb") as f:

@@ -113,11 +113,14 @@ function logSplits(u, ai, min, max) {
 }
 
 function Section(sec, root) {
-  const L = sec.steps, runs = sec.runs, ax = sec.axes, X = Array.from({ length: L }, (_, i) => i);
+  const L = sec.steps, runs = sec.runs, ax = sec.axes;
   const Steps = sec.step_bytes === 2 ? Uint16Array : Uint32Array;
   const metrics = Object.fromEntries(Object.entries(sec.metrics).map(([k, m]) =>
     [k, { s: new Steps(bytes(m.s)), v: new Float32Array(bytes(m.v)), o: new Uint32Array(bytes(m.o)) }]));
-  const state = { colorBy: sec.defaults.color_by, filters: { ...sec.defaults.filters }, log: {} };
+  // horizon: the last step drawn, null for every step (the spec's `horizon`, then the control bar's).
+  const state = { colorBy: sec.defaults.color_by, filters: { ...sec.defaults.filters }, log: {},
+                  horizon: sec.defaults.horizon ?? null };
+  const lastStep = () => state.horizon ?? L - 1;
   sec.groups.forEach(g => g.panels.forEach(p => state.log[p.metric] = !!p.log_y));
   const axisIdx = Object.fromEntries(ax.map((a, i) => [a.key, i]));
   const wrap = el('section'); wrap.id = sec.id; root.appendChild(wrap);
@@ -168,7 +171,8 @@ function Section(sec, root) {
 
   function runSet() {
     return [`color by ${ax[axisIdx[state.colorBy]].name}`, ...ax.filter(a => a.key !== state.colorBy).map(a =>
-      `${a.name} = ${state.filters[a.key] === 'all' ? 'all' : a.labels[state.filters[a.key]]}`)].join(' · ');
+      `${a.name} = ${state.filters[a.key] === 'all' ? 'all' : a.labels[state.filters[a.key]]}`),
+      ...(state.horizon == null ? [] : [`steps 0–${state.horizon}`])].join(' · ');
   }
   function videoMd(i) {
     const n = NOTES[`${sec.id}::video::${i}`]; if (!n) return [];
@@ -211,6 +215,12 @@ function Section(sec, root) {
       f.onchange = () => { state.filters[a.key] = f.value === 'all' ? 'all' : +f.value; render(); };
       l.appendChild(f); bar.appendChild(l);
     });
+    const hl = el('label', null, 'horizon'), h = el('input');
+    Object.assign(h, { type: 'number', min: 1, max: L - 1, step: 1, placeholder: `all ${L - 1}`, value: state.horizon ?? '' });
+    h.title = 'the last step plotted; empty for every step';
+    h.onchange = () => { const v = Math.floor(+h.value);
+      state.horizon = h.value !== '' && v >= 1 && v < L - 1 ? v : null; h.value = state.horizon ?? ''; render(); };
+    hl.appendChild(h); bar.appendChild(hl);
     bar.appendChild(el('span', 'count'));
     bar.appendChild(el('div', 'legend'));
   }
@@ -232,17 +242,17 @@ function Section(sec, root) {
 
   // One run's points at their own steps: undefined between them (drawn through), null where the
   // run is NaN/inf or, on a log axis, not positive (drawn as a gap).
-  function curve(m, r, log) { const a = new Array(L);
-    for (let k = m.o[r]; k < m.o[r + 1]; k++) { const v = m.v[k]; a[m.s[k]] = Number.isFinite(v) && (!log || v > 0) ? v : null; }
+  function curve(m, r, log, H) { const a = new Array(H + 1);
+    for (let k = m.o[r]; k < m.o[r + 1] && m.s[k] <= H; k++) { const v = m.v[k]; a[m.s[k]] = Number.isFinite(v) && (!log || v > 0) ? v : null; }
     return a; }
 
   // The y range of the runs that did not diverge (all of them if every one did) and the panel's
   // reference line, kept under 1e15: uPlot draws no ticks once a scale needs more than 17
   // integer digits.
-  function yRange(m, sel, log, hline) {
+  function yRange(m, sel, log, hline, H) {
     const keep = sel.filter(i => sec.regimes[i] !== 'diverged'), pool = keep.length ? keep : sel;
     let lo = Infinity, hi = -Infinity;
-    for (const r of pool) for (let k = m.o[r]; k < m.o[r + 1]; k++) { const v = m.v[k];
+    for (const r of pool) for (let k = m.o[r]; k < m.o[r + 1] && m.s[k] <= H; k++) { const v = m.v[k];
       if (Number.isFinite(v) && (!log || v > 0)) { if (v < lo) lo = v; if (v > hi) hi = v; } }
     if (hline != null && (!log || hline > 0)) { lo = Math.min(lo, hline); hi = Math.max(hi, hline); }
     if (!(lo <= hi)) return log ? [1e-3, 1] : [0, 1];
@@ -256,7 +266,7 @@ function Section(sec, root) {
     const y = window.scrollY; body.style.minHeight = body.offsetHeight + 'px';   // keep the page from shrinking
     charts.forEach(c => c.u.destroy()); charts = [];
     frames.forEach(({ grid }) => { untypeset(grid); grid.innerHTML = ''; });
-    const sel = selected(), c = axisIdx[state.colorBy], a = ax[c];
+    const sel = selected(), c = axisIdx[state.colorBy], a = ax[c], H = lastStep(), X = Array.from({ length: H + 1 }, (_, i) => i);
     bar.querySelector('.count').textContent = `${sel.length} run${sel.length === 1 ? '' : 's'}`;
     const shown = [...new Set(sel.map(i => runs[i][c]))];
     legendItems = shown.map(v => ({ label: a.labels[v], color: colorOf(v) }));
@@ -275,8 +285,8 @@ function Section(sec, root) {
         box.appendChild(noteBox(`${sec.id}::panel::${p.metric}`, 'comment'));
         const m = metrics[p.metric];
         if (!m || !sel.length) { plot.appendChild(el('div', 'empty', m ? 'no runs match' : 'not logged by this sweep')); return; }
-        const log = state.log[p.metric], range = yRange(m, sel, log, p.hline);
-        const data = [X, ...sel.map(i => curve(m, i, log))];
+        const log = state.log[p.metric], range = yRange(m, sel, log, p.hline, H);
+        const data = [X, ...sel.map(i => curve(m, i, log, H))];
         const series = [{}, ...sel.map(i => ({ label: label(i), stroke: colorOf(runs[i][c]), width: 1.4,
                                               points: { show: false } }))];
         const axis = { stroke: '#9aa4b2', grid: { stroke: '#262a33', width: 1 }, ticks: { stroke: '#262a33', width: 1 },
