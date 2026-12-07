@@ -23,7 +23,7 @@ dependencies = [
     "ipywidgets",
 ]
 
-# The dashboard (wandb-ablation-dashboard/, installed with `pip install -e wandb-ablation-dashboard`).
+# The dashboard (the wandb-ablation-dashboard/ submodule, installed with `pip install -e wandb-ablation-dashboard`).
 [tool.wandb-ablation-dashboard]
 specs = "configs/dashboards"   # where --spec NAME looks
 default = "main.yaml"          # the spec built without --spec

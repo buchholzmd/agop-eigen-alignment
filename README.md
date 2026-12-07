@@ -408,9 +408,10 @@ These are single numbers per run, set in `wandb.summary` by `run_summary` ([src/
 
 ## Dashboard
 
-The dashboard is [`wandb-ablation-dashboard/`](wandb-ablation-dashboard/), a standalone tool with its own [README](wandb-ablation-dashboard/README.md) for the spec format and every option. It turns finished W&B sweeps into interactive pages and videos, runs locally and only reads runs: it never starts a sweep, an agent or any training. The one thing it can write to W&B is `--upload`. This project's specs are in `configs/dashboards/`, which the `[tool.wandb-ablation-dashboard]` table in `pyproject.toml` points it to.
+The dashboard is [wandb-ablation-dashboard](https://github.com/buchholzmd/wandb-ablation-dashboard), a standalone tool in its own repository, with its own README for the spec format and every option. It sits in `wandb-ablation-dashboard/` as a git submodule, pinned to one of its commits. It turns finished W&B sweeps into interactive pages and videos, runs locally and only reads runs: it never starts a sweep, an agent or any training. The one thing it can write to W&B is `--upload`. This project's specs are in `configs/dashboards/`, which the `[tool.wandb-ablation-dashboard]` table in `pyproject.toml` points it to.
 
 ```bash
+git submodule update --init                              # once per clone (or clone with --recurse-submodules)
 pip install -e wandb-ablation-dashboard                  # once, in the project's environment
 wandb-ablation-dashboard                                 # main.yaml: the subspace-recovery sweeps
 wandb-ablation-dashboard --spec stability.yaml           # the regime dashboard
@@ -453,7 +454,7 @@ open output/main/dashboard.html                          # view (macOS)
 │   ├── sweep.sbatch
 │   └── aggregate.py             # videos and regime plots from a finished sweep
 ├── src/                         # the experiment (experiment.py), configs (config.py), metrics and models
-└── wandb-ablation-dashboard/    # the dashboard, a standalone package
+└── wandb-ablation-dashboard/    # the dashboard, a git submodule
 ```
 
 - `configs/` — one folder per experiment, plus the baselines that every config extends; see [Running on Fir](#running-on-fir)

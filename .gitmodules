@@ -1,0 +1,3 @@
+[submodule "wandb-ablation-dashboard"]
+	path = wandb-ablation-dashboard
+	url = https://github.com/buchholzmd/wandb-ablation-dashboard.git
