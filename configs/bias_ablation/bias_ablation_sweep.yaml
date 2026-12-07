@@ -1,0 +1,25 @@
+extends: base.yaml
+name: bias-ablation-sweep
+
+# Biases on against off for SP, muP and NTK, each at its best setting at d = 128, m = 512. optim.lr
+# is eta / eta_crit with eta_crit from each run's own P^1/2 H_0 P^1/2, so turning the biases off
+# moves eta and lambda_0 but not eta * lambda_0.
+
+sweep:
+  # Each parameterization with its own n, swept as a pair (a grid would cross them): SP's and muP's
+  # from base_sp.yaml and base_mup.yaml. NTK recovers span(U) nowhere: its best, in stability-sweep
+  # at base.yaml's n = 32768, ends at NFM 1.82 and AGOP 0.52 (out of r = 4) at eta*lambda_0 = 2.5.
+  best_setting:
+    - {model.parameterization: standard, data.n: 65536}
+    - {model.parameterization: mup,      data.n: 8192}
+    - {model.parameterization: ntk,      data.n: 32768}
+  model.bias: [true, false]
+  # eta * lambda_0 = 0.3, 0.7, 1.3, 1.7, 2.5, 3.3, 3.9, 5.1, 7.1, 11.3: never an integer, so never on a
+  # regime boundary. With biases (stability-sweep, n = 32768), one value on each side of muP's
+  # edge of stability (0.3 to 0.7), the edge of stability or catapult at 2, NTK's and muP's divergence
+  # (2.5 to 3.3) and SP's (8.5 to 9.9), and each one's best (muP 1.3, NTK 2.5, SP 3.9) on the grid
+  optim.lr: [0.15, 0.35, 0.65, 0.85, 1.25, 1.65, 1.95, 2.55, 3.55, 5.65]
+
+slurm:
+  time: "24:00:00"
+  array: "0-29%30"
