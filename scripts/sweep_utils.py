@@ -68,7 +68,10 @@ def point_config(base, params):
         else:
             raise KeyError(f"no sweep parameter for axis {key!r}; was the config "
                            f"edited after the sweep was created?")
-        set_in(cfg, key, copy.deepcopy(values[i]))
+        value = copy.deepcopy(values[i])
+        # A dict value sets its dotted keys together, e.g. each parameterization with its own n.
+        for dotted, v in (value.items() if isinstance(value, dict) else [(key, value)]):
+            set_in(cfg, dotted, v)
         axes[key], index[key] = values[i], i
     set_in(cfg, "optim.lr", float(params["optim.lr"]))
     cfg["_sweep_axes"], cfg["_sweep_index"] = axes, index

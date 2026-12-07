@@ -124,7 +124,9 @@ def run_name(cfg):
     index = cfg.get("_sweep_index") or {}
     for dotted, value in axes.items():
         short = dotted.split(".")[-1]
-        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        if isinstance(value, dict):         # keys swept together: name each one
+            parts += [f"{k.split('.')[-1]}={v}" for k, v in value.items()]
+        elif not isinstance(value, (bool, int, float, str)):
             parts.append(f"{short}={index.get(dotted, 0)}")
         elif isinstance(value, float):
             parts.append(f"{short}={value:.5g}")
