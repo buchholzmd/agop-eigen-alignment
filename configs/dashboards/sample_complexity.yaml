@@ -7,20 +7,22 @@ extends: _project.yaml
 
 title: Sample Complexity of Subspace Recovery
 text: |
-  One W&B sweep over the ambient dimension $d\in\lbrace32,64,128,256\rbrace$ and the
-  training-set size $n\in\lbrace2^9,\dots,2^{17}\rbrace$, at $r=4$, width $m=512$, standard
-  parameterization and the target
+  One W&B sweep over the ambient dimension $d\in\lbrace4,16,32,\dots,1024\rbrace$, the
+  training-set size $n\in\lbrace2^9,2^{9.5},\dots,2^{18}\rbrace$ and the parameterization
+  (standard and $\mu$P), at $r=4$, width $m=512$ and the target
   $g(z)=\sum_k\frac{c_k}{\sqrt2}\big(h_1(z_k)+h_2(z_k)\big)$ with constant $c_k$
   ($\alpha^{\ast}=0$). Learning rates are shown as $\eta\lambda_0$ with
-  $\lambda_0=\lambda_{\max}(H_0)$, the sharpness at initialization: catapults start at 2,
-  and every run takes 5000 GD steps. Points with $n/d>1024$ were not run. The page ends with $n^{\ast}(d)$, the smallest
-  $n$ at which the index space is recovered.
+  $\lambda_0=\lambda_{\max}(P^{1/2}H_0P^{1/2})$, the sharpness at initialization in the coordinates
+  gradient descent trains in: catapults start at 2, and every run takes 10000 GD steps. Points with
+  $n/d<1/2$ or $n/d>1024$ were not run. The page ends with $n^{\ast}(d)$, the smallest $n$ at which
+  the index space is recovered.
 
 # As in main.yaml: shown as ηλ₀ = 2 optim.lr, filtered and fixed by optim.lr itself.
 axes:
   optim.lr: {name: "ηλ₀", scale: 2, format: "{:.1f}"}
   data.d:   {name: "d"}
   data.n:   {name: "n"}
+  model.parameterization: {name: "parameterization"}
 
 # Panel groups, by name: a section's `- panels: NAME` block shows one, and a video's `rows: NAME` plots
 # its metrics. The groups shared by several specs are in _project.yaml; one here of the same name
@@ -62,24 +64,24 @@ panels:
 sections:
   - runs: {group: sample-complexity-sweep}
     title: Sample Complexity Sweep
-    text: Dimension $d$ against training-set size $n$, so $n/d$ runs from $2$ to $1024$.
-    controls: {color_by: data.n, filters: {data.d: 128, optim.lr: 2.0}}
+    text: Dimension $d$ against training-set size $n$, so $n/d$ runs from $1/2$ to $1024$.
+    controls: {color_by: data.n, filters: {data.d: 128, optim.lr: 1.95, model.parameterization: standard}}
     blocks:
       - divergence
       - panels: generalization
       - video: {name: sample-complexity-generalization, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, val_loss],
-                 cols: data.d, time: data.n, fixed: {optim.lr: 2.0}}
+                 cols: data.d, time: data.n, fixed: {optim.lr: 1.95, model.parameterization: standard}}
       - panels: nfa
       - video: {name: sample-complexity-nfa, rows: [loss, geometry/lr_times_hessian_max_eigval, nfa/nfa_cosine, nfa/mean_matched_alignment, nfa/wasserstein1_nfm_agop],
-                 cols: data.d, time: data.n, fixed: {optim.lr: 2.0}}
+                 cols: data.d, time: data.n, fixed: {optim.lr: 1.95, model.parameterization: standard}}
       - panels: subspace
       - video: {name: sample-complexity-subspace, rows: [loss, geometry/lr_times_hessian_max_eigval, subspace/nfm_subspace_dist_sq, subspace/agop_subspace_dist_sq, subspace/nfm_sin_max, subspace/agop_sin_max],
-                 cols: data.d, time: data.n, fixed: {optim.lr: 2.0}}
+                 cols: data.d, time: data.n, fixed: {optim.lr: 1.95, model.parameterization: standard}}
 
 # As in main.yaml, with d and n in place of the parameters this sweep holds fixed. Each grid is, for
 # its metric, the best run's value at every (d, n), n*(d) (`crossing`: the smallest n that reaches
 # the threshold) and the fit n* = C d^beta (`fit: power`). With every lr (no filter on it), it is the
-# best lr's n*.
+# best lr's n*, for the parameterization in `filters` (switchable in the page).
 blocks:
   - table:
       metric: subspace/nfm_subspace_dist_sq
@@ -87,17 +89,18 @@ blocks:
       threshold: 0.04
       filters: {}
       columns:
+        model.parameterization: parameterization
         data.d: "$d$"
         data.n: "$n$"
-        optim.lr: "$\\eta\\lambda_{\\max}(H_0)$"
+        optim.lr: "$\\eta\\lambda_0$"
         lr_absolute: "$\\eta$"
-        hess_lambda0: "$\\lambda_{\\max}(H_0)$"
+        hess_lambda0: "$\\lambda_0$"
         regime: regime
         subspace/nfm_subspace_dist_sq: NFM
         subspace/agop_subspace_dist_sq: AGOP
         loss: train loss
         val_loss: val loss
   - grid: {value: {best: subspace/nfm_subspace_dist_sq}, rows: data.d, cols: data.n, threshold: 0.04,
-           crossing: true, fit: power}
+           filters: {model.parameterization: standard}, crossing: true, fit: power}
   - grid: {value: {best: subspace/agop_subspace_dist_sq}, rows: data.d, cols: data.n, threshold: 0.04,
-           crossing: true, fit: power}
+           filters: {model.parameterization: standard}, crossing: true, fit: power}
