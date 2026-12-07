@@ -1,0 +1,62 @@
+# The catapult dashboard for configs/catapult/mup_catapult.yaml.
+#
+#   wandb-ablation-dashboard --spec catapult.yaml
+#
+# It builds output/catapult/. The section opens with eta_max and the regime of every run, one
+# row per (parameterization, target) and one column per learning rate.
+extends: _project.yaml
+
+title: Catapults in a Scalar Linear Network under NTK and µP
+text: |
+  One W&B sweep over the parameterization (NTK, $\mu$P), the constant target $f^{\ast}\in\lbrace0,1\rbrace$
+  and the learning rate, for the scalar linear network $f(x)=\alpha^\top Wx$ with $d=1$, one
+  training point ($n=1$) and width $m=4096$, for 500 GD steps. With target 0 the output scale
+  is a symmetry, so $\mu$P is NTK with the output divided by $\sqrt m$ and the two give the same
+  run up to the scale of the loss; target 1 breaks that symmetry. Learning rates are shown as
+  $\eta\lambda_0$ with $\lambda_0=\lambda_{\max}(P^{1/2}H_0P^{1/2})$, the sharpness at
+  initialization in the coordinates gradient descent trains in, so 2 is the stability limit.
+
+# Keep every step: the catapults happen in the first 30 of 500 steps, where the default 64
+# step ranges would leave a handful of points per spike. 24 runs of 501 steps stay small.
+buckets: 256
+
+axes:
+  optim.lr:               {name: "ηλ₀", scale: 2, format: "{:.2f}"}
+  model.parameterization: {name: "parameterization"}
+  target.constant:        {name: "target f*"}
+
+groups: &catapult_groups
+  - id: dynamics
+    title: Loss, Sharpness and NTK
+    preamble: true
+    panels:
+      - metric: loss
+        title: Train Loss
+        log_y: true
+        text: $\big(f(x)-f^{\ast}\big)^2$ on the one training point.
+      - metric: geometry/lr_times_hessian_max_eigval
+        title: Step Size times Preconditioned Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(P^{1/2}H_tP^{1/2})$; the dashed line at 2 is the edge of stability.
+      - metric: geometry/lr_times_ntk_max_eigval_x2
+        title: Step Size times Preconditioned NTK Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(\frac2n JPJ^\top)$; the dashed line at 2 is the catapult threshold.
+
+sections:
+  - group: mup-catapult-sweep
+    title: NTK against µP
+    text: The parameterization and the target against the learning rate.
+    color_by: optim.lr
+    filters: {model.parameterization: ntk, target.constant: 0.0}
+    regime_map: true
+    groups: *catapult_groups
+
+# One video per target: a column per parameterization, a frame per learning rate.
+videos:
+  - {section: mup-catapult-sweep/dynamics, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2],
+     cols: model.parameterization, time: optim.lr, fixed: {target.constant: 0.0}, name: catapult-target-0}
+  - {section: mup-catapult-sweep/dynamics, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2],
+     cols: model.parameterization, time: optim.lr, fixed: {target.constant: 1.0}, name: catapult-target-1}
