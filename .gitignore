@@ -31,10 +31,10 @@ dist/
 .env.*
 
 # Outputs
-output/*
+/output
 
 # Weights & Biases
-wandb/*
+/wandb
 notebooks/wandb/*
 
 # Temporary files
