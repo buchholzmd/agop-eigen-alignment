@@ -1,0 +1,9 @@
+# configs/base_ntk.yaml
+extends: base.yaml
+name: base-ntk
+# NTK parameterization does not recover span(U) at d = 128, n = 32768, m = 512 in stability-sweep
+# (5000 steps): its best run, at eta*lambda_0 = 2.5, ends at NFM 1.82 and AGOP 0.52 (out of r = 4),
+# and it diverges from eta*lambda_0 = 2.9 on. No NTK run has done better, so n stays at base.yaml's.
+data:  {d: 128, n: 32768}
+model: {parameterization: ntk, width: 512}
+optim: {lr: 1.25}     # eta*lambda_0 = 2.5

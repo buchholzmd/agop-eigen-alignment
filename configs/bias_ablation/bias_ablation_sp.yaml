@@ -1,0 +1,18 @@
+extends: base_sp.yaml
+name: bias-ablation-sp
+
+# Biases on against off at standard parameterization's best setting (base_sp.yaml: d = 128,
+# n = 65536, m = 512). optim.lr is eta / eta_crit with eta_crit from each run's own H_0, so turning
+# the biases off moves eta and lambda_0 but not eta * lambda_0.
+
+sweep:
+  model.bias: [true, false]
+  # eta * lambda_0 = 0.3, 0.7, 1.3, 1.7, 2.5, 3.3, 3.9, 5.1, 7.1, 11.3: never an integer, so never on a
+  # regime boundary. With biases (stability-sweep, n = 32768), one value on each side of muP's
+  # edge of stability (0.3 to 0.7), the edge of stability or catapult at 2, NTK's and muP's divergence
+  # (2.5 to 3.3) and SP's (8.5 to 9.9), and each one's best (muP 1.3, NTK 2.5, SP 3.9) on the grid
+  optim.lr: [0.15, 0.35, 0.65, 0.85, 1.25, 1.65, 1.95, 2.55, 3.55, 5.65]
+
+slurm:
+  time: "24:00:00"
+  array: "0-19%20"
