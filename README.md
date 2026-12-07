@@ -384,7 +384,7 @@ Besides the config file's own settings, flattened (e.g. `model.width`), each run
 
 These are single numbers per run, set in `wandb.summary` by `run_summary` ([src/metrics.py](src/metrics.py)) rather than logged at every step.
 
-- **`regime`**: the first that applies of `diverged` (the loss is non-finite, or its final value exceeds 100× its minimum); `monotonic` (the sharpness $\eta\lambda_{\max}(P^{1/2}H_tP^{1/2})$ never moves more than 5% from its start); `edge of stability` (its median over the last fifth of training is at least 1.9, reached by rising more than 5% above its start or back from its minimum); `catapult` (the loss rises, then ends below its value before the rise, and the sharpness falls more than 5% below its start); `progressive sharpening` (it ends at 1.25× its start or more); `monotonic`. Runs from before 2026-11-17 used only the loss: `catapult` for any rise and recovery.
+- **`regime`**: the first that applies of `diverged` (the loss is non-finite, or its final value exceeds 100× its minimum, taken no lower than $10^{-6}$ times its starting loss, so a run that converged to float precision is not diverged); `monotonic` (the sharpness $\eta\lambda_{\max}(P^{1/2}H_tP^{1/2})$ never moves more than 5% from its start); `edge of stability` (its median over the last fifth of training is at least 1.9, reached by rising more than 5% above its start or back from its minimum); `catapult` (the loss rises, then ends below its value before the rise, and the sharpness falls more than 5% below its start); `progressive sharpening` (it ends at 1.25× its start or more); `monotonic`. Runs from before 2026-11-17 used only the loss: `catapult` for any rise and recovery.
 - **`loss_final`**: `loss` at the last step.
 - **`loss_min`**: the minimum of `loss` over training.
 - **`loss_exponent`**: $\beta$ in $\text{loss}\approx Ct^\beta$, fit over the longest log-log window of at least 5 steps with $R^2\ge0.98$; NaN if no window qualifies.
@@ -416,6 +416,7 @@ wandb-ablation-dashboard                                 # main.yaml: the subspa
 wandb-ablation-dashboard --spec stability.yaml           # the regime dashboard
 wandb-ablation-dashboard --spec mup_ablation.yaml        # which half of µP recovers the index space
 wandb-ablation-dashboard --spec sample_complexity.yaml   # the (d, n) dashboard and n*(d)
+wandb-ablation-dashboard --spec catapult.yaml            # catapults of the scalar linear network, NTK against µP
 wandb-ablation-dashboard --no-videos                     # pages only
 wandb-ablation-dashboard --list [TEXT]                   # the project's sweeps and groups, filtered by TEXT
 open output/main/dashboard.html                          # view (macOS)
@@ -439,7 +440,7 @@ open output/main/dashboard.html                          # view (macOS)
 │   ├── sample_complexity/       # the (d, n) sweep for n*(d)
 │   ├── stability/               # training regimes by parameterization and width
 │   ├── mup_ablation/            # which half of µP recovers span(U)
-│   ├── catapult/                # the catapult baseline: a scalar linear network
+│   ├── catapult/                # catapults of a scalar linear network, and NTK against µP
 │   ├── sweeps/                  # the early lr, parameterization, full-grid and subspace sweeps
 │   └── dashboards/              # dashboard specs, with _project.yaml and hooks.py
 ├── notebooks/
