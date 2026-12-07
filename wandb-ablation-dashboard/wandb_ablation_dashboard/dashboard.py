@@ -27,10 +27,12 @@ Output, in <outputs>/<spec name>/:
     videos/<name>.mp4            rows = metrics, cols = one sweep axis, frames = another
 
 Every page is self-contained: its data, libraries (uPlot, marked, MathJax) and videos are
-inlined. A section's control bar is the run set for all of its panels: one axis colors the
-curves, and every other axis is filtered to one value or to "all". A spec with `best_runs:`
-ends the page with each section's best run for one metric and, with `sample_complexity:`, the
-estimate of n*(d).
+inlined. A spec is a list of sections, each reading the runs of one sweep (or group) and showing
+an ordered list of blocks: panels (plots of a metric against the step), videos, grids (of each
+run's regime or a metric, or of the best run per pair of values), tables (of the best runs),
+the divergence threshold and text. A section's control bar is the run set of all its panels: one
+axis colors the curves, every other axis is filtered to one value or to "all", and a horizon cuts
+the steps. The spec's own `blocks:` follow the sections: tables and grids over all of them.
 """
 import argparse, base64, functools, hashlib, importlib.util, json, os, re, tomllib, types, urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -116,7 +118,13 @@ def load_spec(path, seen=()):
         spec["metric_docs"] = {**spec["metric_docs"], "path": os.path.join(here, spec["metric_docs"]["path"])}
     parent = spec.pop("extends", None)
     if parent:
-        spec = deep_merge(load_spec(os.path.join(here, parent), seen + (path,)), spec)
+        base = load_spec(os.path.join(here, parent), seen + (path,))
+        merged = deep_merge(base, spec)
+        # A panel group replaces a shared one of the same name whole: merging two groups key by key
+        # would mix their panels and text.
+        if isinstance(base.get("panels"), dict) and isinstance(spec.get("panels"), dict):
+            merged["panels"] = {**base["panels"], **spec["panels"]}
+        spec = merged
     return spec
 
 
@@ -312,27 +320,51 @@ def pull(api, entity, project, source, metrics, aliases, cache_root, refresh, wo
 
 # ----------------------------------------------------------------------------- spec
 
-def source_key(item):
-    return (item.get("sweep"), item.get("group"), item.get("sweeps", "latest"))
-
-
-def source_label(item):
-    return item.get("sweep") or item.get("group") or "?"
+# What a spec, a section and each type of block may say. A block is a one-key mapping
+# {type: settings}, or the bare type when it needs no settings (`- divergence`).
+SPEC_KEYS = {"title", "text", "wandb", "axes", "panels", "defaults", "sections", "blocks", "aliases",
+             "derived", "metric_docs", "hooks", "regimes", "run_label", "notes_key", "buckets"}
+SECTION_KEYS = {"id", "title", "text", "runs", "controls", "blocks"}
+RUNS_KEYS = {"sweep", "group", "sweeps"}
+CONTROLS_KEYS = {"color_by", "filters", "horizon"}
+BLOCK_KEYS = {
+    "text":       set(),                       # its setting is the Markdown itself
+    "panels":     {"id", "title", "text", "preamble", "panels"},
+    "video":      {"name", "title", "rows", "cols", "time", "fixed", "horizon"},
+    "grid":       {"title", "value", "rows", "cols", "fixed", "better", "threshold", "filters", "crossing", "fit"},
+    "table":      {"title", "metric", "better", "threshold", "filters", "columns", "limit"},
+    "divergence": {"axis", "lr", "sharpness0"},
+}
+PAGE_BLOCKS = ("text", "table", "grid")        # what the spec's own `blocks:`, after the sections, can hold
+# The keys of the format before blocks, and what took their place.
+MOVED_SPEC = {
+    "groups": "`panels:`, a library of named panel groups that a section's `panels` blocks name",
+    "videos": "a `video` block in the section that shows it",
+    "best_runs": "a `table` block in the spec's own `blocks:`; its `sample_complexity` is a `grid` block there "
+                 "with value: {best: METRIC}, rows: <d key>, cols: <n key>, crossing: true and fit: power",
+    "best_run_columns": "`defaults: {table: {columns: ...}}`",
+    "keys": "settings of the blocks that read them: `divergence: {axis, lr, sharpness0}`, a `grid`'s rows "
+            "and cols, and `run_label:` for the learning rate in hovers and video cells",
+}
+MOVED_SECTION = {
+    **{k: f"`runs: {{{k}: ...}}`" for k in ("sweep", "group", "sweeps")},
+    **{k: f"`controls: {{{k}: ...}}`" for k in ("color_by", "filters", "horizon")},
+    "groups": "`blocks:`, with a `- panels: NAME` (or `- panels: {title, panels}`) block per group",
+    "regime_map": "a block `- grid: {value: regime, cols: <the learning-rate axis>}`",
+}
 
 
 def slug(text):
     return re.sub(r"[^A-Za-z0-9._=-]+", "-", str(text)).strip("-")
 
 
-def section_id(sec):
-    return slug(sec.get("id") or source_label(sec))
+def source_key(runs):
+    """A section's `runs:` as a key: sections with the same key share one pull."""
+    return (runs.get("sweep"), runs.get("group"), runs.get("sweeps", "latest"))
 
 
-def video_name(video):
-    base = lambda k: k.split("/")[-1].split(".")[-1]
-    return slug(video.get("name") or (
-        f"{source_label(video)}_{'-'.join(base(m) for m in video['rows'])}_by_{base(video['cols'])}"
-        f"_per_{base(video['time'])}" + "".join(f"_{base(k)}{v}" for k, v in (video.get("fixed") or {}).items())))
+def source_label(runs):
+    return runs.get("sweep") or runs.get("group") or "?"
 
 
 def group_id(group):
@@ -340,33 +372,173 @@ def group_id(group):
     return slug(group.get("id") or group["title"]).lower()
 
 
-def video_place(spec, video):
-    """-> (section id, group id or None) where a video is shown: its `section` path, such as
-    "width-sweep/generalization" (or "width-sweep" for the end of the section), else the end of
-    the first section that reads the same runs; (None, None) when no section does."""
-    if video.get("section"):
-        sec, _, grp = str(video["section"]).partition("/")
-        return slug(sec), (slug(grp).lower() if grp else None)
-    return next((section_id(s) for s in spec["sections"] if source_key(s) == source_key(video)), None), None
+def video_name(sid, video):
+    """A video block's `name`, else one built from its section's id and its fields."""
+    base = lambda k: k.split("/")[-1].split(".")[-1]
+    return slug(video.get("name") or (
+        f"{sid}_{'-'.join(base(m) for m in video['rows'])}_by_{base(video['cols'])}"
+        f"_per_{base(video['time'])}" + "".join(f"_{base(k)}{v}" for k, v in (video.get("fixed") or {}).items())))
 
 
-VIDEO_KEYS = {"section", "sweep", "group", "sweeps", "rows", "cols", "time", "fixed", "name", "title", "horizon"}
+def is_number(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
 
 
-def prepare_spec(spec):
-    """The spec with each video that names only `section` reading that section's runs."""
-    if not isinstance(spec.get("videos") or [], list):
-        raise SystemExit("videos: must be a list of video specs")
-    ids = {section_id(s): s for s in spec["sections"]}
-    for v in spec.get("videos") or []:
-        unknown = sorted(set(v) - VIDEO_KEYS)
-        if unknown:
-            raise SystemExit(f"video {v.get('name') or v}: unknown keys {unknown}; known: {sorted(VIDEO_KEYS)}"
-                             + (" (`in` is now `section`)" if "in" in unknown else ""))
-        sid = video_place(spec, v)[0] if v.get("section") else None
-        if not (v.get("sweep") or v.get("group")) and sid in ids:
-            v.update({k: ids[sid][k] for k in ("sweep", "group", "sweeps") if k in ids[sid]})
-    return spec
+def check_keys(where, item, allowed, moved=None):
+    """Fail on a value that is not a mapping, on a key of the format before blocks (naming what
+    replaced it), and on an unknown key."""
+    if not isinstance(item, dict):
+        raise SystemExit(f"{where}: must be a mapping, got {item!r}")
+    for k in item:
+        if moved and k in moved:
+            raise SystemExit(f"{where}: `{k}` is now {moved[k]}")
+    unknown = sorted(set(item) - set(allowed))
+    if unknown:
+        raise SystemExit(f"{where}: unknown keys {unknown}; known: {sorted(allowed)}")
+
+
+def panel_group(where, value, library):
+    """A `panels` block's group: a name in the spec's `panels:` library, or the group itself."""
+    if isinstance(value, str):
+        if value not in library:
+            raise SystemExit(f"{where}: no panel group {value!r} in `panels:`; there are {sorted(library)}")
+        return library[value]
+    check_keys(where, value, BLOCK_KEYS["panels"])
+    if not value.get("panels") or not (value.get("id") or value.get("title")):
+        raise SystemExit(f"{where}: a panel group needs `panels` and an `id` or a `title`")
+    return {"title": value.get("id"), **value, "id": group_id(value)}
+
+
+def check_ranking(where, block):
+    """`better` and `threshold`, shared by tables and grids."""
+    if block.get("better", "below") not in ("below", "above"):
+        raise SystemExit(f"{where}: better is below or above, got {block['better']!r}")
+    if block.get("threshold") is not None and not is_number(block["threshold"]):
+        raise SystemExit(f"{where}: threshold must be a number, got {block['threshold']!r}")
+    if not isinstance(block.get("filters") or {}, dict):
+        raise SystemExit(f"{where}: filters is {{key: value}}, got {block['filters']!r}")
+
+
+def check_block(where, b):
+    """What a block needs whatever runs it reads; check_spec checks it against its sweeps."""
+    need = lambda *keys: [k for k in keys if b.get(k) in (None, "", [], {})]
+    kind = b["type"]
+    if kind == "video" and need("rows", "cols", "time"):
+        raise SystemExit(f"{where}: a video needs rows (metrics, or a panel group's name), cols and time; "
+                         f"it has no {need('rows', 'cols', 'time')}")
+    if kind == "divergence" and need("axis", "lr", "sharpness0"):
+        raise SystemExit(f"{where}: needs axis (the learning-rate axis), lr (the run-config key of eta) and "
+                         f"sharpness0 (of lambda_0), here or in `defaults: {{divergence: ...}}`; "
+                         f"it has no {need('axis', 'lr', 'sharpness0')}")
+    if kind == "table":
+        if need("metric", "threshold"):
+            raise SystemExit(f"{where}: a table ranks runs by `metric` against `threshold`; it has no "
+                             f"{need('metric', 'threshold')}")
+        if b.get("limit") is not None and (not isinstance(b["limit"], int) or isinstance(b["limit"], bool) or b["limit"] < 1):
+            raise SystemExit(f"{where}: limit must be a positive whole number, got {b['limit']!r}")
+        check_ranking(where, b)
+    if kind == "grid":
+        check_ranking(where, b)
+        value = b.get("value", "regime")
+        if isinstance(value, dict):
+            check_keys(f"{where}: value", value, {"best"})
+            if not isinstance(value.get("best"), str) or not isinstance(b.get("rows"), str) or not isinstance(b.get("cols"), str):
+                raise SystemExit(f"{where}: a grid of value: {{best: METRIC}} needs the metric and rows and cols, "
+                                 f"each one run-config key")
+            if b.get("fixed"):
+                raise SystemExit(f"{where}: a best-run grid narrows its runs with `filters`, not `fixed`")
+            if (b.get("crossing") or b.get("fit")) and b.get("threshold") is None:
+                raise SystemExit(f"{where}: crossing and fit need a threshold")
+            if b.get("fit") not in (None, False, "power"):
+                raise SystemExit(f"{where}: fit is `power` (a least-squares fit of the crossing, cols* = C rows^beta), "
+                                 f"got {b['fit']!r}")
+            if b.get("fit") and not b.get("crossing"):
+                raise SystemExit(f"{where}: fit: power fits the crossing, so it needs crossing: true")
+        elif isinstance(value, str):
+            if not isinstance(b.get("cols"), str):
+                raise SystemExit(f"{where}: a grid of one run per cell needs cols, one axis")
+            if b.get("filters") or b.get("crossing") or b.get("fit"):
+                raise SystemExit(f"{where}: filters, crossing and fit belong to a grid of value: {{best: METRIC}}; "
+                                 f"a grid of one run per cell pins the other axes with `fixed`")
+        else:
+            raise SystemExit(f"{where}: value is regime, a metric, or {{best: METRIC}}; got {value!r}")
+
+
+def parse_block(where, item, spec, library, page):
+    """One block as {type, ...settings}: a panel group resolved from the library, a video's `rows`
+    named by a panel group expanded to its metrics, and the spec's `defaults` for the block's
+    type under its own settings."""
+    if isinstance(item, str):
+        kind, settings = item, None
+    elif isinstance(item, dict) and len(item) == 1:
+        (kind, settings), = item.items()
+    else:
+        raise SystemExit(f"{where}: a block is one {{type: settings}} mapping, or a bare type; got {item!r}")
+    if kind not in BLOCK_KEYS:
+        raise SystemExit(f"{where}: no block type {kind!r}; the types are {sorted(BLOCK_KEYS)}")
+    if page and kind not in PAGE_BLOCKS:
+        raise SystemExit(f"{where}: a {kind} block reads one section's runs, so it goes in that section; "
+                         f"the spec's own `blocks:` take {list(PAGE_BLOCKS)}")
+    where = f"{where} ({kind})"
+    if kind == "text":
+        if not isinstance(settings, str):
+            raise SystemExit(f"{where}: its setting is Markdown text, got {settings!r}")
+        return {"type": "text", "text": settings}
+    if kind == "panels":
+        return {"type": "panels", **panel_group(where, settings, library)}
+    if settings is not None and not isinstance(settings, dict):
+        raise SystemExit(f"{where}: its settings are a mapping, got {settings!r}")
+    settings = {**((spec.get("defaults") or {}).get(kind) or {}), **(settings or {})}
+    check_keys(where, settings, BLOCK_KEYS[kind])
+    if kind == "video" and isinstance(settings.get("rows"), str):
+        settings["rows"] = [p["metric"] for p in panel_group(where, settings["rows"], library)["panels"]]
+    block = {"type": kind, **settings}
+    if isinstance(block.get("threshold"), str):  # YAML reads 1e-10 (no decimal point) as a string
+        try:
+            block["threshold"] = float(block["threshold"])
+        except ValueError:
+            pass
+    check_block(where, block)
+    if page and kind == "grid" and not isinstance(block.get("value"), dict):
+        raise SystemExit(f"{where}: a grid over every section ranks runs, value: {{best: METRIC}}; a grid of "
+                         f"one run per cell reads one section's runs, so it goes in that section")
+    return block
+
+
+def normalize_spec(spec):
+    """The spec as the build reads it: `panels:` as {name: group, with its id}, each section with
+    `runs`, `controls`, an `id` and its blocks parsed, and the spec's own `blocks` parsed. A key of
+    the format before blocks fails with what replaced it."""
+    check_keys("the spec", spec, SPEC_KEYS, MOVED_SPEC)
+    library = {}
+    for name, group in (spec.get("panels") or {}).items():
+        check_keys(f"panels: {name}", group, BLOCK_KEYS["panels"])
+        if not group.get("panels"):
+            raise SystemExit(f"panels: {name}: needs a list of panels")
+        library[name] = {"title": name, **group, "id": slug(group.get("id") or name).lower()}
+    check_keys("defaults", spec.get("defaults") or {}, {"video", "grid", "table", "divergence"})
+    if not isinstance(spec.get("run_label") or {}, dict):
+        raise SystemExit(f"run_label is {{name: run-config key}}, got {spec['run_label']!r}")
+    sections = []
+    for i, sec in enumerate(spec.get("sections") or []):
+        where = f"section {i + 1}"
+        check_keys(where, sec, SECTION_KEYS, MOVED_SECTION)
+        runs, controls = sec.get("runs") or {}, sec.get("controls") or {}
+        check_keys(f"{where}: runs", runs, RUNS_KEYS)
+        check_keys(f"{where}: controls", controls, CONTROLS_KEYS)
+        if not (runs.get("sweep") or runs.get("group")):
+            raise SystemExit(f"{where}: `runs:` needs a `sweep` (a W&B sweep name or id) or a `group`")
+        sid = slug(sec.get("id") or source_label(runs))
+        blocks = [parse_block(f"section {sid!r}, block {j + 1}", b, spec, library, False)
+                  for j, b in enumerate(sec.get("blocks") or [])]
+        for b in blocks:
+            if b["type"] == "video":
+                b["name"] = video_name(sid, b)
+        sections.append({**sec, "id": sid, "runs": runs, "controls": controls, "blocks": blocks})
+    if not sections:
+        raise SystemExit("the spec has no sections")
+    blocks = [parse_block(f"blocks: {j + 1}", b, spec, library, True) for j, b in enumerate(spec.get("blocks") or [])]
+    return {**spec, "panels": library, "sections": sections, "blocks": blocks}
 
 
 def value_index(values, v):
@@ -414,72 +586,82 @@ def check_horizon(where, item):
 
 
 def check_spec(spec, pulled):
-    """Fail before rendering anything when the spec does not fit the sweeps it reads."""
-    def on_axis(where, axes, key, value):
+    """Fail before rendering anything when a block does not fit the sweeps its section reads."""
+    def is_axis(where, axes, key):
         if key not in axes:
             raise SystemExit(f"{where}: {key!r} is not an axis of its sweeps; axes: {list(axes)}")
+
+    def on_axis(where, axes, key, value):
+        is_axis(where, axes, key)
         meta = axis_meta(spec, key, axes[key])
         if value_index(meta["values"], value) is None:
             raise SystemExit(f"{where}: {key} = {value!r} is not one of {meta['values']}")
 
-    ids = [section_id(s) for s in spec["sections"]]
+    ids = [s["id"] for s in spec["sections"]]
     if len(set(ids)) < len(ids):
         raise SystemExit(f"sections need distinct ids (set `id:`); got {ids}")
+    names = []
     for sec in spec["sections"]:
-        where = f"section {sec.get('title', section_id(sec))!r}"
-        axes, _ = pulled[source_key(sec)]
-        if sec.get("color_by") not in axes:
-            raise SystemExit(f"{where}: color_by {sec.get('color_by')!r} is not an axis; axes: {list(axes)}")
-        check_horizon(where, sec)
-        for k, v in (sec.get("filters") or {}).items():
-            if k == sec["color_by"]:
-                raise SystemExit(f"{where}: {k} is both color_by and a filter")
-            if v != "all":
-                on_axis(where, axes, k, v)
-            elif k not in axes:
-                raise SystemExit(f"{where}: {k!r} is not an axis of its sweeps; axes: {list(axes)}")
+        where = f"section {sec['id']!r}"
+        axes, _ = pulled[source_key(sec["runs"])]
+        controls = sec["controls"]
+        check_horizon(f"{where}: controls", controls)
+        groups = [b for b in sec["blocks"] if b["type"] == "panels"]
+        if groups:                                # the control bar is the run set of its panels
+            color_by = controls.get("color_by")
+            if color_by not in axes:
+                raise SystemExit(f"{where}: controls.color_by {color_by!r} is not an axis; axes: {list(axes)}")
+            for k, v in (controls.get("filters") or {}).items():
+                if k == color_by:
+                    raise SystemExit(f"{where}: {k} is both color_by and a filter")
+                if v != "all":
+                    on_axis(f"{where}: controls.filters", axes, k, v)
+                else:
+                    is_axis(f"{where}: controls.filters", axes, k)
+        gids = [g["id"] for g in groups]
+        if len(set(gids)) < len(gids):
+            raise SystemExit(f"{where}: panel groups need distinct ids (set `id:`); got {gids}")
+        for j, b in enumerate(sec["blocks"]):
+            w = f"{where}, block {j + 1} ({b['type']})"
+            if b["type"] == "video":
+                w = f"{where}, video {b['name']!r}"
+                check_horizon(w, b)
+                for k in (b["cols"], b["time"]):
+                    is_axis(w, axes, k)
+                if b["cols"] == b["time"]:
+                    raise SystemExit(f"{w}: cols and time must be different axes")
+                for k, x in (b.get("fixed") or {}).items():
+                    on_axis(w, axes, k, x)
+                loose = set(axes) - {b["cols"], b["time"]} - set(b.get("fixed") or {})
+                if loose:
+                    raise SystemExit(f"{w}: pin {sorted(loose)} in fixed, or several runs share each frame")
+                names.append(b["name"])
+            elif b["type"] == "divergence":
+                is_axis(w, axes, b["axis"])
+            elif b["type"] == "grid" and not isinstance(b.get("value"), dict):
+                is_axis(w, axes, b["cols"])
+                rows = [b["rows"]] if isinstance(b.get("rows"), str) else list(b.get("rows") or [])
+                for k in rows:
+                    is_axis(w, axes, k)
+                for k, x in (b.get("fixed") or {}).items():
+                    on_axis(w, axes, k, x)
+                if len({b["cols"], *rows, *(b.get("fixed") or {})}) < 1 + len(rows) + len(b.get("fixed") or {}):
+                    raise SystemExit(f"{w}: an axis is in more than one of rows, cols and fixed")
+                loose = set(axes) - {b["cols"], *(b.get("fixed") or {})} - set(rows) if rows else set()
+                if loose:
+                    raise SystemExit(f"{w}: add {sorted(loose)} to rows or pin them in fixed, or several runs "
+                                     f"share each cell")
+    if len(set(names)) < len(names):
+        raise SystemExit(f"videos need distinct names (set `name:`); got {names}")
     described = described_metrics(spec)
-    undescribed = {(group_id(g), p["metric"]) for s in spec["sections"] for g in s["groups"]
-                   if g.get("preamble") for p in g["panels"] if p["metric"] not in described}
+    undescribed = {(g["id"], p["metric"]) for s in spec["sections"] for g in s["blocks"]
+                   if g["type"] == "panels" and g.get("preamble") for p in g["panels"] if p["metric"] not in described}
     docs = spec.get("metric_docs") or {}
     source = (f"{os.path.relpath(docs['path'])} \"{docs.get('section', 'Metrics')}\"" if docs.get("path")
               else "the spec (it sets no metric_docs)")
     for gid, metric in sorted(undescribed):
         print(f"warning: panel group {gid!r}: {source} has no description of "
               f"{metric!r}, so its preamble leaves it out", flush=True)
-    keys = spec.get("keys") or {}
-    if (spec.get("best_runs") or {}).get("sample_complexity") and not (keys.get("d") and keys.get("n")):
-        raise SystemExit("best_runs.sample_complexity needs keys.d and keys.n, the run-config keys of d and n")
-    names = []
-    sections = {section_id(s): s for s in spec["sections"]}
-    paths = [f"{sid}/{group_id(g)}" for sid, s in sections.items() for g in s["groups"]]
-    for sid, s in sections.items():
-        gids = [group_id(g) for g in s["groups"]]
-        if len(set(gids)) < len(gids):
-            raise SystemExit(f"section {sid!r}: panel groups need distinct ids (set `id:`); got {gids}")
-    for v in spec.get("videos") or []:
-        where = f"video {video_name(v)!r}"
-        axes, _ = pulled[source_key(v)]
-        sid, gid = video_place(spec, v)
-        if v.get("section") and (sid not in sections or (gid and f"{sid}/{gid}" not in paths)):
-            raise SystemExit(f"{where}: section {v['section']!r} names no section or panel group; "
-                             f"sections: {list(sections)}; groups: {paths}")
-        if not v.get("rows"):
-            raise SystemExit(f"{where}: needs at least one metric in rows")
-        check_horizon(where, v)
-        for k in (v.get("cols"), v.get("time")):
-            if k not in axes:
-                raise SystemExit(f"{where}: {k!r} is not an axis of its sweeps; axes: {list(axes)}")
-        if v["cols"] == v["time"]:
-            raise SystemExit(f"{where}: cols and time must be different axes")
-        for k, x in (v.get("fixed") or {}).items():
-            on_axis(where, axes, k, x)
-        loose = set(axes) - {v["cols"], v["time"]} - set(v.get("fixed") or {})
-        if loose:
-            raise SystemExit(f"{where}: pin {sorted(loose)} in fixed, or several runs share each frame")
-        names.append(video_name(v))
-    if len(set(names)) < len(names):
-        raise SystemExit(f"videos need distinct names (set `name:`); got {names}")
 
 
 # ----------------------------------------------------------------------------- pages
@@ -576,14 +758,10 @@ def table_value(run, key, scale=1, hooks=None):
     return value
 
 
-def lr_scans(spec, axes, runs):
-    """-> (metas of every axis but keys.lr_axis, {index on each of them: runs}). The runs that
-    differ only in the learning rate form one lr scan; there are none when the spec sets no
-    keys.lr_axis or it is not an axis."""
-    lr_axis = (spec.get("keys") or {}).get("lr_axis")
-    if lr_axis not in axes:
-        return [], {}
-    metas = [axis_meta(spec, k, v) for k, v in axes.items() if k != lr_axis]
+def lr_scans(spec, axis, axes, runs):
+    """-> (metas of every axis but `axis`, {index on each of them: runs}). The runs that differ
+    only in `axis`, the learning rate, form one lr scan."""
+    metas = [axis_meta(spec, k, v) for k, v in axes.items() if k != axis]
     scans = {}
     for r in runs:
         ix = tuple(value_index(m["values"], r["axes"].get(m["key"])) for m in metas)
@@ -607,16 +785,13 @@ def divergence(scan, lr, sharpness0):
     return first["config"][lr], times_lambda0(first), largest
 
 
-def divergence_text(spec, axes, runs):
-    """A section's divergence threshold as Markdown: {summary, table}, or None without lr scans
-    or without keys.lr and keys.sharpness0 (the run-config keys of eta and lambda_0). Scans with no
-    trained run are left out. The table lists the scans in which a run diverged, with each one's
-    eta_max; it is empty when none did."""
-    keys = spec.get("keys") or {}
-    lr, sharpness0 = keys.get("lr"), keys.get("sharpness0")
-    if not (lr and sharpness0):
-        return None
-    metas, scans = lr_scans(spec, axes, runs)
+def divergence_text(spec, block, axes, runs):
+    """A `divergence` block's threshold as Markdown: {summary, table}, or None when no lr scan
+    has a trained run. The block names the learning-rate axis (`axis`) and the run-config keys of
+    eta (`lr`) and lambda_0 (`sharpness0`). The table lists the scans in which a run diverged,
+    with each one's eta_max; it is empty when none did."""
+    lr, sharpness0 = block["lr"], block["sharpness0"]
+    metas, scans = lr_scans(spec, block["axis"], axes, runs)
     lambda0 = lambda scan: next((r["config"][sharpness0] for r in scan
                                  if r["config"].get(sharpness0) is not None), None)
     rows = [([m["labels"][i] for m, i in zip(metas, ix)], lambda0(scan), *divergence(scan, lr, sharpness0))
@@ -646,28 +821,78 @@ def divergence_text(spec, axes, runs):
     return {"summary": summary, "table": "\n".join(table)}
 
 
-def regime_map(spec, axes, runs):
-    """Every run's regime, one row per lr scan and one column per learning rate: {axes (the
-    rows' axis names), lr (its name), lrs (column labels), rows: [{labels, cells}]}. A cell is
-    None where no run trained. None without lr scans."""
-    metas, scans = lr_scans(spec, axes, runs)
-    if not scans:
-        return None
-    lr_axis = spec["keys"]["lr_axis"]
-    lr = axis_meta(spec, lr_axis, axes[lr_axis])
-    rows = []
-    for ix, scan in sorted(scans.items()):
-        cells = [None] * len(lr["values"])
-        for r in scan:
-            j = value_index(lr["values"], r["axes"].get(lr_axis))
-            if j is not None:
-                cells[j] = r.get("regime")
-        rows.append({"labels": [m["labels"][i] for m, i in zip(metas, ix)], "cells": cells})
-    return {"axes": [m["name"] for m in metas], "lr": lr["name"], "lrs": lr["labels"], "rows": rows}
+def run_grid(spec, block, axes, runs):
+    """A grid block of one run per cell: its `value` (regime, or a metric at its last step) with one
+    line per combination of the `rows` axes (default: every axis but cols and the fixed ones) and
+    one column per value of `cols`, among the runs on the `fixed` values. A cell is None where no
+    run trained."""
+    cols, fixed, value = block["cols"], block.get("fixed") or {}, block.get("value", "regime")
+    rows = block.get("rows") or [k for k in axes if k != cols and k not in fixed]
+    rows = [rows] if isinstance(rows, str) else list(rows)
+    metas = {k: axis_meta(spec, k, v) for k, v in axes.items()}
+    pin = {k: value_index(metas[k]["values"], v) for k, v in fixed.items()}
+    lines = {}
+    for r in runs:
+        ix = {k: value_index(metas[k]["values"], r["axes"].get(k)) for k in axes}
+        if None in ix.values() or any(ix[k] != v for k, v in pin.items()):
+            continue
+        cells = lines.setdefault(tuple(ix[k] for k in rows), [None] * len(metas[cols]["values"]))
+        cells[ix[cols]] = r.get("regime") if value == "regime" else table_value(r, value)
+    return {"type": "grid", "value": value, "title": block.get("title"),
+            "rows": [metas[k]["name"] for k in rows], "cols": metas[cols]["name"], "labels": metas[cols]["labels"],
+            "fixed": [f"{metas[k]['name']} = {metas[k]['labels'][i]}" for k, i in pin.items()],
+            "better": block.get("better", "below"), "threshold": block.get("threshold"),
+            "lines": [{"labels": [metas[k]["labels"][i] for k, i in zip(rows, ix)], "cells": cells}
+                      for ix, cells in sorted(lines.items())]}
+
+
+def ranking_payload(spec, block):
+    """A table or best-run grid as the page reads it, which ranks the runs itself: `better`
+    defaulting to below, a table's `columns` to none, and filters times their axis's `scale`, as
+    the page shows values. Filters still name the sweep's own values in the spec."""
+    if block["type"] not in ("table", "grid"):
+        return block
+    scales = {k: a.get("scale", 1) for k, a in (spec.get("axes") or {}).items()}
+    filters = {k: v * scales.get(k, 1) if is_number(v) else v for k, v in (block.get("filters") or {}).items()}
+    out = {**block, "better": block.get("better", "below"), "filters": filters}
+    if block["type"] == "table":
+        out["columns"] = block.get("columns") or {}
+    return out
+
+
+def table_keys(spec, sec, metrics, axes):
+    """The run values a section's page data holds, one per run: every panel's metric (a table's
+    metric choices), and what the section's and the spec's tables, best-run grids and run labels
+    read. A best-run grid's filters can be any axis, so with one the section's axes are in too."""
+    keys = list(metrics)
+    for b in [*sec["blocks"], *spec["blocks"]]:
+        if b["type"] == "table":
+            keys += [*(b.get("columns") or {}), b["metric"], *(b.get("filters") or {})]
+        elif b["type"] == "grid" and isinstance(b.get("value"), dict):
+            keys += [b["value"]["best"], b["rows"], b["cols"], *(b.get("filters") or {}), *axes]
+    keys += list((spec.get("run_label") or {}).values())
+    return list(dict.fromkeys(keys))
+
+
+def block_metrics(block):
+    """The metrics a block plots or ranks runs by, which its runs must pull."""
+    kind, value = block["type"], block.get("value")
+    if kind == "panels":
+        return [p["metric"] for p in block["panels"]]
+    if kind == "video":
+        return list(block["rows"])
+    if kind == "table":
+        return [block["metric"]]
+    if kind == "grid":
+        return [value["best"]] if isinstance(value, dict) else [] if value in (None, "regime") else [value]
+    return []
 
 
 def section_payload(spec, sec, axes, runs, videos, hooks):
-    title = sec.get("title", section_id(sec))
+    """One section as the page reads it: its runs' curves (for the panels), one value per run for
+    tables and grids, and its blocks in order. `videos` is {name: rendered video} for its video
+    blocks; one that was not rendered (--no-videos) stays in place without a source."""
+    title = sec.get("title", sec["id"])
     metas = [axis_meta(spec, k, v) for k, v in axes.items()]
     index = [[value_index(m["values"], r["axes"].get(m["key"])) for m in metas] for r in runs]
     keep = [i for i, ix in enumerate(index) if None not in ix]
@@ -676,13 +901,16 @@ def section_payload(spec, sec, axes, runs, videos, hooks):
     if len(keep) < len(runs):
         print(f"section {title!r}: leaving out {len(runs) - len(keep)} runs with a value off the axes", flush=True)
     steps = max(len(c) for i in keep for c in runs[i]["curves"].values())
-    horizon = sec.get("horizon")                 # the last step shown by default; None for every step
+    controls = sec["controls"]
+    horizon = controls.get("horizon")            # the last step shown by default; None for every step
     if horizon is not None and horizon >= steps - 1:
         print(f"section {title!r}: horizon {horizon} is not before the last step ({steps - 1}); showing every step", flush=True)
         horizon = None
     step_dtype = "<u2" if steps <= 65535 else "<u4"
     metrics = {}
-    for p in (p for g in sec["groups"] for p in g["panels"]):
+    for p in (p for b in sec["blocks"] if b["type"] == "panels" for p in b["panels"]):
+        if p["metric"] in metrics:
+            continue
         if not any(p["metric"] in runs[i]["curves"] for i in keep):
             print(f"section {title!r}: no run logged {p['metric']!r}; its panel says so", flush=True)
             continue
@@ -694,23 +922,33 @@ def section_payload(spec, sec, axes, runs, videos, hooks):
                                 "o": b64(offsets.astype("<u4"))}
     filters = {}
     for m in metas:
-        if m["key"] != sec["color_by"]:
-            v = (sec.get("filters") or {}).get(m["key"], "all")
+        if m["key"] != controls.get("color_by"):
+            v = (controls.get("filters") or {}).get(m["key"], "all")
             filters[m["key"]] = "all" if v == "all" else value_index(m["values"], v)
-    columns = (spec.get("best_runs") or {}).get("columns", spec.get("best_run_columns") or {})
     scales = {k: a.get("scale", 1) for k, a in (spec.get("axes") or {}).items()}
-    keys = spec.get("keys") or {}
-    page_keys = [keys[k] for k in ("d", "n", "lr") if keys.get(k)]      # read by the page itself
     table = {k: [table_value(runs[i], k, scales.get(k, 1), hooks) for i in keep]
-             for k in dict.fromkeys([*columns, *metrics, *page_keys])}
-    return {"id": section_id(sec), "title": title, "text": sec.get("text", ""),
-            "divergence": divergence_text(spec, axes, [runs[i] for i in keep]),
-            "regime_map": regime_map(spec, axes, [runs[i] for i in keep]) if sec.get("regime_map") else None,
+             for k in table_keys(spec, sec, metrics, axes)}
+    kept = [runs[i] for i in keep]
+    blocks = []
+    for b in sec["blocks"]:
+        if b["type"] == "panels":
+            blocks.append({**b, "text": group_text(spec, b)})
+        elif b["type"] == "video":
+            v = videos.get(b["name"]) or {}
+            blocks.append({"type": "video", "name": b["name"], "src": v.get("src"), "caption": v.get("caption")})
+        elif b["type"] == "divergence":
+            d = divergence_text(spec, b, axes, kept)
+            if d:
+                blocks.append({"type": "divergence", **d})
+        elif b["type"] == "grid" and not isinstance(b.get("value"), dict):
+            blocks.append(run_grid(spec, b, axes, kept))
+        else:                                    # text, and tables and best-run grids, which the page ranks
+            blocks.append(ranking_payload(spec, b))
+    return {"id": sec["id"], "title": title, "text": sec.get("text", ""),
             "axes": metas, "runs": [index[i] for i in keep], "steps": int(steps),
             "step_bytes": 2 if step_dtype == "<u2" else 4, "metrics": metrics, "table": table,
-            "regimes": [runs[i].get("regime") for i in keep],
-            "groups": [{**g, "id": group_id(g), "text": group_text(spec, g)} for g in sec["groups"]],
-            "defaults": {"color_by": sec["color_by"], "filters": filters, "horizon": horizon}, "videos": videos}
+            "regimes": [runs[i].get("regime") for i in keep], "blocks": blocks,
+            "defaults": {"color_by": controls.get("color_by"), "filters": filters, "horizon": horizon}}
 
 
 def sha256(path):
@@ -744,11 +982,11 @@ def page_template():
     return read("page.html").replace("{{PAGE_CSS}}", read("page.css")).replace("{{PAGE_JS}}", read("page.js"))
 
 
-def write_page(path, title, text, sections, best_runs, libs, spec):
-    keys = spec.get("keys") or {}
-    data = json.dumps({"title": title, "text": text, "sections": sections, "best_runs": best_runs,
+def write_page(path, title, text, sections, blocks, libs, spec):
+    """One page: `sections` (section payloads), then the spec's own `blocks` over them."""
+    data = json.dumps({"title": title, "text": text, "sections": sections, "blocks": blocks,
                        "regime_colors": spec.get("regimes") or {}, "notes_key": spec.get("notes_key"),
-                       "keys": {k: keys.get(k) for k in ("lr", "d", "n")}}).replace("</", "<\\/")
+                       "run_label": spec.get("run_label") or {}}).replace("</", "<\\/")
     html = (page_template().replace("{{TITLE}}", title).replace("{{UPLOT_CSS}}", libs["uplot.css"])
                 .replace("{{UPLOT_JS}}", libs["uplot.js"]).replace("{{MARKED_JS}}", libs["marked.js"])
                 .replace("{{MATHJAX_JS}}", libs["mathjax.js"]).replace("{{DATA}}", data))
@@ -796,7 +1034,7 @@ def render_video(spec, video, axes, runs, titles, path, fps=4):
     from matplotlib.animation import FuncAnimation, FFMpegWriter
     from matplotlib.lines import Line2D
 
-    name = video_name(video)
+    name = video["name"]
     metas = {k: axis_meta(spec, k, v) for k, v in axes.items()}
     col_meta, time_meta = metas[video["cols"]], metas[video["time"]]
     fixed = {k: value_index(metas[k]["values"], v) for k, v in (video.get("fixed") or {}).items()}
@@ -842,12 +1080,13 @@ def render_video(spec, video, axes, runs, titles, path, fps=4):
             limits[m] = (lo - pad, hi + pad)
 
     colors = spec.get("regimes") or {}
-    lr_key = (spec.get("keys") or {}).get("lr")
+    run_label = spec.get("run_label") or {}
 
-    def cell_title(j, t):                    # with the cell's absolute learning rate
+    def cell_title(j, t):                    # with the cell run's `run_label` values, such as its learning rate
         r = table.get((j, t))
-        eta = None if r is None or not lr_key else r["config"].get(lr_key)
-        return f"{col_meta['name']} = {col_meta['labels'][j]}" + ("" if eta is None else f"\n$\\eta$ = {eta:.3g}")
+        values = [] if r is None else [(name, r["config"].get(key)) for name, key in run_label.items()]
+        return "\n".join([f"{col_meta['name']} = {col_meta['labels'][j]}",
+                          *(f"{name} = {v:.3g}" for name, v in values if is_number(v))])
 
     plt.style.use("dark_background")
     fig, axs = plt.subplots(len(rows), C, figsize=(3.4 * C, 2.5 * len(rows) + 1.3),
@@ -948,6 +1187,7 @@ def main():
     if a.list is not None:
         list_sweeps(api, entity, project, a.list)
         return
+    spec = normalize_spec(spec)
 
     outputs = os.path.join(root, settings.get("outputs", "output"))
     outdir = a.outdir or os.path.join(outputs, os.path.splitext(os.path.basename(spec_path))[0])
@@ -957,74 +1197,57 @@ def main():
     hooks = load_hooks(spec.get("hooks"))
     derived = spec.get("derived") or {}
     aliases = spec.get("aliases") or {}
-    titles = {p["metric"]: p for g in spec.get("groups") or [] for p in g["panels"]}
+    titles = {p["metric"]: p for g in spec["panels"].values() for p in g["panels"]}
     for sec in spec["sections"]:
-        titles.update({p["metric"]: p for g in sec["groups"] for p in g["panels"]})
-    spec = prepare_spec(spec)
-    ids = {section_id(s): s for s in spec["sections"]}
-    items = spec["sections"] + (spec.get("videos") or [])
-    for item in items:
-        if not (item.get("sweep") or item.get("group")):
-            raise SystemExit(f"every section and video needs a `sweep` or a `group`: {item}")
+        titles.update({p["metric"]: p for b in sec["blocks"] if b["type"] == "panels" for p in b["panels"]})
 
-    pulled, sources = {}, {}
-    for item in items:
-        sources.setdefault(source_key(item), item)
-    for key, item in sources.items():
-        metrics = set(getattr(hooks, "METRICS", ()))          # what hooks.regime reads
-        for s in spec["sections"]:
-            if source_key(s) == key:
-                metrics |= {p["metric"] for g in s["groups"] for p in g["panels"]}
-        for v in spec.get("videos") or []:
-            if source_key(v) == key:
-                metrics |= set(v["rows"])
+    # One pull per distinct `runs:`, with every metric that its sections' blocks and the spec's own
+    # blocks read, and what hooks.regime reads.
+    sources = {}
+    for sec in spec["sections"]:
+        sources.setdefault(source_key(sec["runs"]), []).append(sec)
+    pulled = {}
+    for key, secs in sources.items():
+        metrics = set(getattr(hooks, "METRICS", ()))
+        for b in [*(b for s in secs for b in s["blocks"]), *spec["blocks"]]:
+            metrics |= set(block_metrics(b))
         metrics = {derived[m]["metric"] if m in derived else m for m in metrics}   # pull derives the rest
-        pulled[key] = pull(api, entity, project, item, sorted(metrics), aliases,
+        pulled[key] = pull(api, entity, project, secs[0]["runs"], sorted(metrics), aliases,
                            cache, a.refresh, a.workers, hooks, derived)
     check_spec(spec, pulled)
 
-    videos = {}
+    videos = {}                                 # section id -> {video name: rendered video}
     if not a.no_videos:
-        for v in spec.get("videos") or []:
-            target, under = video_place(spec, v)
-            sec = ids.get(target, {})
-            v = {"title": sec.get("title", source_label(v)), "horizon": sec.get("horizon"), **v}
-            path = os.path.join(outdir, "videos", f"{video_name(v)}.mp4")
-            info = render_video(spec, v, *pulled[source_key(v)], titles, path)
-            with open(path, "rb") as f:
-                info["src"] = "data:video/mp4;base64," + base64.b64encode(f.read()).decode()
-            info.update(path=path, under=under)
-            if target is None:
-                print(f"video {info['name']}: no section reads its runs, so no page shows it "
-                      f"(set `section:`); it is still in videos/ and uploaded", flush=True)
-            videos.setdefault(target, []).append(info)
+        for sec in spec["sections"]:
+            for b in sec["blocks"]:
+                if b["type"] != "video":
+                    continue
+                v = {"title": sec.get("title", sec["id"]), "horizon": sec["controls"].get("horizon"), **b}
+                path = os.path.join(outdir, "videos", f"{b['name']}.mp4")
+                info = render_video(spec, v, *pulled[source_key(sec["runs"])], titles, path)
+                with open(path, "rb") as f:
+                    info["src"] = "data:video/mp4;base64," + base64.b64encode(f.read()).decode()
+                info["path"] = path
+                videos.setdefault(sec["id"], {})[b["name"]] = info
 
     libs = vendor(os.path.join(cache, "vendor"))
-    best_runs = spec.get("best_runs")
-    if best_runs:
-        best_runs = {"better": "below", "filters": {}, "columns": spec.get("best_run_columns") or {}, **best_runs}
-        # The table shows an axis times its `scale`; filters name the sweep's values, as elsewhere.
-        scales = {k: a.get("scale", 1) for k, a in (spec.get("axes") or {}).items()}
-        best_runs["filters"] = {k: v * scales.get(k, 1) if isinstance(v, (int, float)) and not isinstance(v, bool)
-                                else v for k, v in best_runs["filters"].items()}
+    blocks = [ranking_payload(spec, b) for b in spec["blocks"]]
     sections, pages = [], {}
     for sec in spec["sections"]:
-        payload = section_payload(spec, sec, *pulled[source_key(sec)],
-                                  [{"src": v["src"], "caption": v["caption"], "under": v["under"]}
-                                   for v in videos.get(section_id(sec), [])], hooks)
+        payload = section_payload(spec, sec, *pulled[source_key(sec["runs"])], videos.get(sec["id"], {}), hooks)
         sections.append(payload)
         page = os.path.join(outdir, f"dashboard_{payload['id']}.html")
-        write_page(page, f"{spec['title']}: {payload['title']}", "", [payload], best_runs, libs, spec)
+        write_page(page, f"{spec['title']}: {payload['title']}", "", [payload], blocks, libs, spec)
         pages[payload["id"]] = page
     write_page(os.path.join(outdir, "dashboard.html"), spec["title"], spec.get("text", ""), sections,
-               best_runs, libs, spec)
+               blocks, libs, spec)
 
     if a.upload:
         run = wandb.init(entity=entity, project=project, name="sweep-dashboard", group="dashboard",
                          job_type="dashboard", config={"spec": os.path.relpath(spec_path, root)})
         log = {f"dashboard/{k}": wandb.Html(p, inject=False) for k, p in pages.items()}
         log.update({f"videos/{v['name']}": wandb.Video(v["path"], format="mp4")
-                    for vs in videos.values() for v in vs})
+                    for vs in videos.values() for v in vs.values()})
         run.log(log)
         print(f"logged {len(log)} items to {run.url}", flush=True)
         run.finish()

@@ -4,8 +4,8 @@
 #   wandb-ablation-dashboard --list             # the project's sweeps and groups
 #   wandb-ablation-dashboard --upload           # also log pages and videos to one W&B run
 #
-# It builds output/main/. The W&B project, aliases, derived curves and best-run columns come from
-# _project.yaml. Text fields are Markdown with $...$ and $$...$$ LaTeX.
+# It builds output/main/. The W&B project, aliases, derived curves, the shared panel groups and the
+# blocks' defaults come from _project.yaml. Text fields are Markdown with $...$ and $$...$$ LaTeX.
 extends: _project.yaml
 
 title: Effect of width, data, parameterization and target on Subspace Recovery
@@ -33,76 +33,11 @@ axes:
     labels: ["h1 + h2 (p=1, additive)", "h1 + h1·h1 (p=1, interacting)",
              "h4 (p=4, additive)", "h4 + h2·h2 (p=4, interacting)"]
 
-# The report's panel groups, shared by each section in groups of two columns. `id` identifies a
-# group (a video goes in <section id>/<group id>, e.g. width-sweep/generalization); `title` is
-# only its label. `preamble: true` opens the group with each panel's title and the README's
-# description of its metric ("W&B metrics"), copied word for word at every build.
-groups: &report_groups
-  - id: generalization
-    title: Generalization Performance
-    preamble: true
-    panels:
-      - metric: loss
-        title: Train Loss
-        log_y: true
-        text: $\frac1n\sum_i\big(f(x_i)-y_i\big)^2$ on the training inputs.
-      - metric: val_loss
-        title: Validation Loss
-        log_y: true
-        text: $\frac{1}{n_{\text{val}}}\sum_i\big(f(x_i)-f^{\ast}(x_i)\big)^2$ on held-out inputs with noiseless labels.
-      - metric: geometry/lr_times_hessian_max_eigval
-        title: Step Size times Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(H_t)$; the dashed line at 2 is the edge of stability.
-      - metric: geometry/lr_times_ntk_max_eigval_x2
-        title: Step Size times NTK Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(2\Theta_t)$; the dashed line at 2 is the catapult threshold.
-      - metric: geometry/lr_times_layer0_hessian_max_eigval
-        title: First Layer's Preconditioned Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(P_1^{1/2}H_{11}P_1^{1/2})$ for $W_1,b_1$ alone; at most the full sharpness.
-      - metric: geometry/lr_times_layer1_hessian_max_eigval
-        title: Second Layer's Preconditioned Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(P_2^{1/2}H_{22}P_2^{1/2})$ for $W_2,b_2$ alone; at most the full sharpness.
-      - metric: geometry/lr_times_layer0_ntk_max_eigval_x2
-        title: First Layer's Preconditioned NTK Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(\frac2n J_1P_1J_1^\top)$, the first layer's part of the kernel.
-      - metric: geometry/lr_times_layer1_ntk_max_eigval_x2
-        title: Second Layer's Preconditioned NTK Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(\frac2n J_2P_2J_2^\top)$, the second layer's part of the kernel.
-  - id: nfa
-    title: Neural Feature Ansatz
-    preamble: true
-    panels:
-      - metric: nfa/nfa_cosine
-        title: NFM/AGOP Cosine Similarity
-        text: $\cos(M,G_n)$, the Neural Feature Ansatz $M\propto G_n$.
-      - metric: nfa/nfm_cosine
-        title: NFM/Target AGOP Cosine Similarity
-        text: $\cos(M,G_n^{\ast})$.
-      - metric: nfa/mean_matched_alignment
-        title: NFM/AGOP Matched Eigenvector Alignment
-        text: $\frac1r\sum_X\langle m_{\sigma(X)},v_{n,X}\rangle^2$ with Hungarian matching $\sigma$.
-      - metric: nfa/wasserstein1_nfm_agop
-        title: NFM/AGOP Spectrum Wasserstein Distance
-        text: $W_1(M,G_n)$ between the normalized top-$r$ spectra.
-      - metric: agop/nuclear_ratio
-        title: AGOP to Target Nuclear Norm Ratio
-        text: $\mathrm{tr}(G_n)/\mathrm{tr}(G_n^{\ast})$, the network's gradient energy relative to the target's.
-      - metric: agop/participation_ratio_ratio
-        title: AGOP Eigenvalue Spread
-        text: $\mathrm{PR}(G_n)/\mathrm{PR}(G_n^{\ast})$, which is 1 when $G_n$ has the target's effective rank.
-  - id: subspace
+# Panel groups, by name: a section's `- panels: NAME` block shows one, and a video's `rows: NAME` plots
+# its metrics. The groups shared by several specs are in _project.yaml; one here of the same name
+# replaces the shared one.
+panels:
+  subspace:
     title: Subspace Alignment
     preamble: true
     panels:
@@ -125,74 +60,77 @@ groups: &report_groups
         title: AGOP Mean Index-Space Alignment
         text: $\frac1r\sum_X\cos^2\theta_X$ between $Q_{G_n}$ and span($U$).
 
-# Runs come from `<sweep>-sweep` (a W&B sweep name or id),
-# `group` W&B group of runs from the sweep. For several sweeps, the newest run is used;
-# `sweeps: all` combines them, keeping the newest run of each point. 
-# filters are the report's run-set filters, and every filter/axis can be changed in the page.
+# One section per sweep. `runs` is a W&B sweep (`sweep:`, a name or an id) or `group:` (every sweep
+# with runs in that W&B group; with several, the one with the newest run, or `sweeps: all` for all
+# of them). `controls` is the run set of the section's panels, and every filter can be changed in the
+# page. `blocks` are shown in order: eta_max, then each panel group with its video, a grid of rows =
+# metrics, cols = one sweep axis and a frame per learning rate (`fixed` pins every other axis).
 sections:
-  - group: width-sweep
+  - runs: {group: width-sweep}
     title: Width Sweep
     text: Width $m\in\lbrace4,64,512,4096\rbrace$.
-    color_by: model.width
-    filters: {optim.lr: 0.786, target.alpha: 1}
-    groups: *report_groups
-  - group: dataset-sweep
+    controls: {color_by: model.width, filters: {optim.lr: 0.786, target.alpha: 1}}
+    blocks:
+      - divergence
+      - panels: generalization
+      - video: {name: width-generalization, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, val_loss],
+                 cols: model.width, time: optim.lr, fixed: {target.alpha: 1}}
+      - panels: nfa
+      - video: {name: width-nfa, rows: [loss, geometry/lr_times_hessian_max_eigval, nfa/nfa_cosine, nfa/mean_matched_alignment, nfa/wasserstein1_nfm_agop],
+                 cols: model.width, time: optim.lr, fixed: {target.alpha: 1}}
+      - panels: subspace
+      - video: {name: width-subspace, rows: [loss, geometry/lr_times_hessian_max_eigval, subspace/nfm_subspace_dist_sq, subspace/agop_subspace_dist_sq, subspace/nfm_sin_max, subspace/agop_sin_max],
+                 cols: model.width, time: optim.lr, fixed: {target.alpha: 1}}
+  - runs: {group: dataset-sweep}
     title: Dataset Size Sweep
     text: Training-set size $n\in\lbrace64,2048,65536\rbrace$, so $n/d$ runs from $0.5$ to $512$.
-    color_by: data.n
-    filters: {optim.lr: 0.786, target.alpha: 1}
-    groups: *report_groups
-  - group: parameterization-sweep
+    controls: {color_by: data.n, filters: {optim.lr: 0.786, target.alpha: 1}}
+    blocks:
+      - divergence
+      - panels: generalization
+      - video: {name: dataset-generalization, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, val_loss],
+                 cols: data.n, time: optim.lr, fixed: {target.alpha: 1}}
+      - panels: nfa
+      - video: {name: dataset-nfa, rows: [loss, geometry/lr_times_hessian_max_eigval, nfa/nfa_cosine, nfa/mean_matched_alignment, nfa/wasserstein1_nfm_agop],
+                 cols: data.n, time: optim.lr, fixed: {target.alpha: 1}}
+      - panels: subspace
+      - video: {name: dataset-subspace, rows: [loss, geometry/lr_times_hessian_max_eigval, subspace/nfm_subspace_dist_sq, subspace/agop_subspace_dist_sq, subspace/nfm_sin_max, subspace/agop_sin_max],
+                 cols: data.n, time: optim.lr, fixed: {target.alpha: 1}}
+  - runs: {group: parameterization-sweep}
     title: Parameterization Sweep
     text: Standard, NTK, $\mu$P and spectral parameterizations at width $m=512$. The last three scale each layer's learning rate, so $\lambda_{\max}(H_0)$ does not set their stability limit and the line at 2 holds for standard runs only.
-    color_by: model.parameterization
-    filters: {optim.lr: 0.786, target.alpha: 1}
-    groups: *report_groups
-  - group: target-sweep
+    controls: {color_by: model.parameterization, filters: {optim.lr: 0.786, target.alpha: 1}}
+    blocks:
+      - divergence
+      - panels: generalization
+      - video: {name: parameterization-generalization, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, val_loss],
+                 cols: model.parameterization, time: optim.lr, fixed: {target.alpha: 1}}
+      - panels: nfa
+      - video: {name: parameterization-nfa, rows: [loss, geometry/lr_times_hessian_max_eigval, nfa/nfa_cosine, nfa/mean_matched_alignment, nfa/wasserstein1_nfm_agop],
+                 cols: model.parameterization, time: optim.lr, fixed: {target.alpha: 1}}
+      - panels: subspace
+      - video: {name: parameterization-subspace, rows: [loss, geometry/lr_times_hessian_max_eigval, subspace/nfm_subspace_dist_sq, subspace/agop_subspace_dist_sq, subspace/nfm_sin_max, subspace/agop_sin_max],
+                 cols: model.parameterization, time: optim.lr, fixed: {target.alpha: 1}}
+  - runs: {group: target-sweep}
     title: Target Sweep
     text: Four link functions, crossing the information exponent $p\in\lbrace1,4\rbrace$ with additive against interacting terms.
-    color_by: target.terms_index
-    filters: {optim.lr: 0.786, target.alpha: 1}
-    groups: *report_groups
+    controls: {color_by: target.terms_index, filters: {optim.lr: 0.786, target.alpha: 1}}
+    blocks:
+      - divergence
+      - panels: generalization
+      - video: {name: target-generalization, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, val_loss],
+                 cols: target.terms_index, time: optim.lr, fixed: {target.alpha: 1}}
+      - panels: nfa
+      - video: {name: target-nfa, rows: [loss, geometry/lr_times_hessian_max_eigval, nfa/nfa_cosine, nfa/mean_matched_alignment, nfa/wasserstein1_nfm_agop],
+                 cols: target.terms_index, time: optim.lr, fixed: {target.alpha: 1}}
+      - panels: subspace
+      - video: {name: target-subspace, rows: [loss, geometry/lr_times_hessian_max_eigval, subspace/nfm_subspace_dist_sq, subspace/agop_subspace_dist_sq, subspace/nfm_sin_max, subspace/agop_sin_max],
+                 cols: target.terms_index, time: optim.lr, fixed: {target.alpha: 1}}
 
-# Best runs, shown after the sections: for `metric` (any panel's), each section's best run among
-# those that pass `filters`, and how many of them reach `threshold`. `better` is the good side of
-# the threshold (below | above). All of these can be changed in the page. `filters` is
-# {column key: value}, e.g. {model.parameterization: standard, target.alpha: 0}. `columns`
-# ({key: header}) defaults to best_run_columns in _project.yaml; a key is a run-config key,
-# `regime`, or a panel's metric, shown at its last step.
-best_runs:
-  metric: subspace/nfm_subspace_dist_sq
-  better: below
-  threshold: 0.04
-  filters: {}
-
-# Videos: a grid with rows = metrics and cols = the values of one sweep axis, and one frame
-# per value of `time` (ascending when numeric). `fixed` must pin every other axis. Runs are
-# selected like a section's, or by `section` alone, which reads that section's runs. `section`
-# says where the video is shown: <section id>/<group id> puts it under that panel group,
-# <section id> at the end of the section; without `section`, it goes at the end of the section
-# reading the same runs.
-# A section's id is its `id:`, else its sweep or group name. `name` is optional (default: built
-# from the fields).
-videos:
-  - {section: width-sweep/generalization, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, val_loss], cols: model.width, time: optim.lr, fixed: {target.alpha: 1}, name: width-generalization}
-  - {section: width-sweep/nfa, rows: [loss, geometry/lr_times_hessian_max_eigval, nfa/nfa_cosine, nfa/mean_matched_alignment, nfa/wasserstein1_nfm_agop], cols: model.width,
-     time: optim.lr, fixed: {target.alpha: 1}, name: width-nfa}
-  - {section: width-sweep/subspace, rows: [loss, geometry/lr_times_hessian_max_eigval, subspace/nfm_subspace_dist_sq, subspace/agop_subspace_dist_sq, subspace/nfm_sin_max, subspace/agop_sin_max], cols: model.width,
-     time: optim.lr, fixed: {target.alpha: 1}, name: width-subspace}
-  - {section: dataset-sweep/generalization, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, val_loss], cols: data.n, time: optim.lr, fixed: {target.alpha: 1}, name: dataset-generalization}
-  - {section: dataset-sweep/nfa, rows: [loss, geometry/lr_times_hessian_max_eigval, nfa/nfa_cosine, nfa/mean_matched_alignment, nfa/wasserstein1_nfm_agop], cols: data.n,
-     time: optim.lr, fixed: {target.alpha: 1}, name: dataset-nfa}
-  - {section: dataset-sweep/subspace, rows: [loss, geometry/lr_times_hessian_max_eigval, subspace/nfm_subspace_dist_sq, subspace/agop_subspace_dist_sq, subspace/nfm_sin_max, subspace/agop_sin_max], cols: data.n,
-     time: optim.lr, fixed: {target.alpha: 1}, name: dataset-subspace}
-  - {section: parameterization-sweep/generalization, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, val_loss], cols: model.parameterization, time: optim.lr, fixed: {target.alpha: 1}, name: parameterization-generalization}
-  - {section: parameterization-sweep/nfa, rows: [loss, geometry/lr_times_hessian_max_eigval, nfa/nfa_cosine, nfa/mean_matched_alignment, nfa/wasserstein1_nfm_agop], cols: model.parameterization,
-     time: optim.lr, fixed: {target.alpha: 1}, name: parameterization-nfa}
-  - {section: parameterization-sweep/subspace, rows: [loss, geometry/lr_times_hessian_max_eigval, subspace/nfm_subspace_dist_sq, subspace/agop_subspace_dist_sq, subspace/nfm_sin_max, subspace/agop_sin_max], cols: model.parameterization,
-     time: optim.lr, fixed: {target.alpha: 1}, name: parameterization-subspace}
-  - {section: target-sweep/generalization, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, val_loss], cols: target.terms_index, time: optim.lr, fixed: {target.alpha: 1}, name: target-generalization}
-  - {section: target-sweep/nfa, rows: [loss, geometry/lr_times_hessian_max_eigval, nfa/nfa_cosine, nfa/mean_matched_alignment, nfa/wasserstein1_nfm_agop], cols: target.terms_index,
-     time: optim.lr, fixed: {target.alpha: 1}, name: target-nfa}
-  - {section: target-sweep/subspace, rows: [loss, geometry/lr_times_hessian_max_eigval, subspace/nfm_subspace_dist_sq, subspace/agop_subspace_dist_sq, subspace/nfm_sin_max, subspace/agop_sin_max], cols: target.terms_index,
-     time: optim.lr, fixed: {target.alpha: 1}, name: target-subspace}
+# After the sections: for `metric` (any panel's), each section's best run among those that pass
+# `filters` and did not diverge, and how many of them reach `threshold`; `better` is the good side
+# of the threshold (below | above). All of these can be changed in the page. `filters` is
+# {column key: value}, e.g. {model.parameterization: standard, target.alpha: 0}. The columns are
+# _project.yaml's `defaults: {table: {columns}}`.
+blocks:
+  - table: {metric: subspace/nfm_subspace_dist_sq, better: below, threshold: 0.04, filters: {}}

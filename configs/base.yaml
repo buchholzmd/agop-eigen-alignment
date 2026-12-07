@@ -72,9 +72,9 @@ optim:
 metrics:
   num_power_iters: 30
   every: 1
-  # The subspace_dist_sq ||sin Theta||_F^2 that counts as recovering span(U), as in the
-  # dashboards' best_runs threshold. recovery_depth is the number of top eigenvectors it
-  # takes to hold span(U) to within it: r iff recovered.
+  # The subspace_dist_sq ||sin Theta||_F^2 that counts as recovering span(U), the threshold of
+  # the dashboards' best-run tables and grids. recovery_depth is the number of top eigenvectors
+  # it takes to hold span(U) to within it: r iff recovered.
   recovery_eps: 0.04
 
 wandb:

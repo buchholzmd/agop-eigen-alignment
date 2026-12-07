@@ -1,5 +1,6 @@
 # What every dashboard spec of this project shares. Each spec starts with `extends: _project.yaml`
-# and can override any key here; mappings merge key by key. Paths are relative to this file.
+# and can override any key here; mappings merge key by key, except that a spec's panel group
+# replaces a shared one of the same name whole. Paths are relative to this file.
 
 # The W&B project to read; --project ENTITY/PROJECT overrides it.
 wandb: {entity: buchholzmd-team, project: agop-eigen-alignment}
@@ -43,31 +44,156 @@ regimes:
   edge of stability: "#7ee787"
   diverged: "#e5534b"
 
-# The run-config keys behind the dashboard's learning-rate and sample-complexity features.
-keys:
-  lr_axis: optim.lr          # the sweep axis of the learning rate: runs that share every other axis form one lr scan
-  lr: lr_absolute            # eta, shown in hovers and video cells
-  sharpness0: hess_lambda0   # lambda_0 = lambda_max(P^1/2 H_0 P^1/2): eta_max is reported as eta_max * lambda_0
-  d: data.d                  # best_runs.sample_complexity: rows
-  n: data.n                  # best_runs.sample_complexity: columns
+# Shown with each run in hovers and video cells, {name: run-config key}: its learning rate eta.
+run_label: {η: lr_absolute}
 
-# The best-runs table's columns when a spec's best_runs sets none, {key: header}. A key is a
-# run-config key, `regime`, or a panel's metric, shown at its last step. optim.lr's header
-# assumes the axis has `scale: 2`.
-best_run_columns:
-  data.n: '$n$'
-  model.width: '$m$'
-  model.parameterization: param
-  target.alpha: '$\alpha^\ast$'
-  target.terms: target
-  optim.lr: '$\eta\lambda_{\max}(H_0)$'
-  lr_absolute: '$\eta$'
-  hess_lambda0: '$\lambda_{\max}(H_0)$'
-  regime: regime
-  subspace/nfm_subspace_dist_sq: NFM
-  subspace/agop_subspace_dist_sq: AGOP
-  loss: train loss
-  val_loss: val loss
+# Settings every block of a type starts from; a block's own settings replace them key by key.
+defaults:
+  # eta_max, the smallest learning rate of an lr scan (the runs that differ only in optim.lr) whose run
+  # diverged, as eta_max * lambda_0 with lambda_0 = lambda_max(P^1/2 H_0 P^1/2) (hess_lambda0).
+  divergence: {axis: optim.lr, lr: lr_absolute, sharpness0: hess_lambda0}
+  # A table's columns, {key: header}: a run-config key, `regime`, or a panel's metric at its last
+  # step. optim.lr's header assumes the axis has `scale: 2`.
+  table:
+    columns:
+      data.n: '$n$'
+      model.width: '$m$'
+      model.parameterization: param
+      target.alpha: '$\alpha^\ast$'
+      target.terms: target
+      optim.lr: '$\eta\lambda_{\max}(H_0)$'
+      lr_absolute: '$\eta$'
+      hess_lambda0: '$\lambda_{\max}(H_0)$'
+      regime: regime
+      subspace/nfm_subspace_dist_sq: NFM
+      subspace/agop_subspace_dist_sq: AGOP
+      loss: train loss
+      val_loss: val loss
+
+# Panel groups shared by the specs, by name: a section's `- panels: NAME` block shows one, and a
+# video's `rows: NAME` plots its metrics. `id` (default: the name) keys the group's comments in the
+# page. `preamble: true` opens a group with each panel's title and the README's description of its
+# metric ("W&B metrics"), copied word for word at every build.
+panels:
+  # The subspace-recovery groups of main.yaml and sample_complexity.yaml.
+  generalization:
+    title: Generalization Performance
+    preamble: true
+    panels:
+      - metric: loss
+        title: Train Loss
+        log_y: true
+        text: $\frac1n\sum_i\big(f(x_i)-y_i\big)^2$ on the training inputs.
+      - metric: val_loss
+        title: Validation Loss
+        log_y: true
+        text: $\frac{1}{n_{\text{val}}}\sum_i\big(f(x_i)-f^{\ast}(x_i)\big)^2$ on held-out inputs with noiseless labels.
+      - metric: geometry/lr_times_hessian_max_eigval
+        title: Step Size times Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(H_t)$; the dashed line at 2 is the edge of stability.
+      - metric: geometry/lr_times_ntk_max_eigval_x2
+        title: Step Size times NTK Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(2\Theta_t)$; the dashed line at 2 is the catapult threshold.
+      - metric: geometry/lr_times_layer0_hessian_max_eigval
+        title: First Layer's Preconditioned Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(P_1^{1/2}H_{11}P_1^{1/2})$ for $W_1,b_1$ alone; at most the full sharpness.
+      - metric: geometry/lr_times_layer1_hessian_max_eigval
+        title: Second Layer's Preconditioned Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(P_2^{1/2}H_{22}P_2^{1/2})$ for $W_2,b_2$ alone; at most the full sharpness.
+      - metric: geometry/lr_times_layer0_ntk_max_eigval_x2
+        title: First Layer's Preconditioned NTK Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(\frac2n J_1P_1J_1^\top)$, the first layer's part of the kernel.
+      - metric: geometry/lr_times_layer1_ntk_max_eigval_x2
+        title: Second Layer's Preconditioned NTK Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(\frac2n J_2P_2J_2^\top)$, the second layer's part of the kernel.
+  nfa:
+    title: Neural Feature Ansatz
+    preamble: true
+    panels:
+      - metric: nfa/nfa_cosine
+        title: NFM/AGOP Cosine Similarity
+        text: $\cos(M,G_n)$, the Neural Feature Ansatz $M\propto G_n$.
+      - metric: nfa/nfm_cosine
+        title: NFM/Target AGOP Cosine Similarity
+        text: $\cos(M,G_n^{\ast})$.
+      - metric: nfa/mean_matched_alignment
+        title: NFM/AGOP Matched Eigenvector Alignment
+        text: $\frac1r\sum_X\langle m_{\sigma(X)},v_{n,X}\rangle^2$ with Hungarian matching $\sigma$.
+      - metric: nfa/wasserstein1_nfm_agop
+        title: NFM/AGOP Spectrum Wasserstein Distance
+        text: $W_1(M,G_n)$ between the normalized top-$r$ spectra.
+      - metric: agop/nuclear_ratio
+        title: AGOP to Target Nuclear Norm Ratio
+        text: $\mathrm{tr}(G_n)/\mathrm{tr}(G_n^{\ast})$, the network's gradient energy relative to the target's.
+      - metric: agop/participation_ratio_ratio
+        title: AGOP Eigenvalue Spread
+        text: $\mathrm{PR}(G_n)/\mathrm{PR}(G_n^{\ast})$, which is 1 when $G_n$ has the target's effective rank.
+  # The training-regime groups of stability.yaml and mup_ablation.yaml.
+  dynamics:
+    title: Loss and Sharpness
+    preamble: true
+    panels:
+      - metric: loss
+        title: Train Loss
+        log_y: true
+        text: $\frac1n\sum_i\big(f(x_i)-y_i\big)^2$ on the training inputs.
+      - metric: geometry/lr_times_hessian_max_eigval
+        title: Step Size times Preconditioned Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(P^{1/2}H_tP^{1/2})$; the dashed line at 2 is the edge of stability.
+      - metric: geometry/lr_times_ntk_max_eigval_x2
+        title: Step Size times Preconditioned NTK Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(\frac2n JPJ^\top)$; the dashed line at 2 is the catapult threshold.
+      - metric: geometry/lr_times_layer0_hessian_max_eigval
+        title: First Layer's Preconditioned Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(P_1^{1/2}H_{11}P_1^{1/2})$ for $W_1,b_1$ alone; at most the full sharpness.
+      - metric: geometry/lr_times_layer1_hessian_max_eigval
+        title: Second Layer's Preconditioned Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(P_2^{1/2}H_{22}P_2^{1/2})$ for $W_2,b_2$ alone; at most the full sharpness.
+      - metric: geometry/lr_times_layer0_ntk_max_eigval_x2
+        title: First Layer's Preconditioned NTK Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(\frac2n J_1P_1J_1^\top)$, the first layer's part of the kernel.
+      - metric: geometry/lr_times_layer1_ntk_max_eigval_x2
+        title: Second Layer's Preconditioned NTK Sharpness
+        log_y: true
+        hline: 2
+        text: $\eta\lambda_{\max}(\frac2n J_2P_2J_2^\top)$, the second layer's part of the kernel.
+      - metric: val_loss
+        title: Validation Loss
+        log_y: true
+        text: $\frac{1}{n_{\text{val}}}\sum_i\big(f(x_i)-f^{\ast}(x_i)\big)^2$ on held-out inputs with noiseless labels.
+  nfa-brief:
+    id: nfa
+    title: Neural Feature Ansatz
+    preamble: true
+    panels:
+      - metric: nfa/nfa_cosine
+        title: NFM/AGOP Cosine Similarity
+        text: $\cos(M,G_n)$, the Neural Feature Ansatz $M\propto G_n$.
+      - metric: nfa/mean_matched_alignment
+        title: NFM/AGOP Matched Eigenvector Alignment
+        text: All $d$ eigenvectors of $M$ matched to all $d$ of $G_n$; the mean overlap of the $r$ best pairs.
 
 # Curves the dashboard computes instead of reading them from W&B: the logged `metric` times the
 # run-config value `times`. `description` stands in for the README's in a preamble.

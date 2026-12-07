@@ -22,76 +22,11 @@ axes:
   data.d:   {name: "d"}
   data.n:   {name: "n"}
 
-# The report's panel groups, shared by each section in groups of two columns. `id` identifies a
-# group (a video goes in <section id>/<group id>, e.g. width-sweep/generalization); `title` is
-# only its label. `preamble: true` opens the group with each panel's title and the README's
-# description of its metric ("W&B metrics"), copied word for word at every build.
-groups: &report_groups
-  - id: generalization
-    title: Generalization Performance
-    preamble: true
-    panels:
-      - metric: loss
-        title: Train Loss
-        log_y: true
-        text: $\frac1n\sum_i\big(f(x_i)-y_i\big)^2$ on the training inputs.
-      - metric: val_loss
-        title: Validation Loss
-        log_y: true
-        text: $\frac{1}{n_{\text{val}}}\sum_i\big(f(x_i)-f^{\ast}(x_i)\big)^2$ on held-out inputs with noiseless labels.
-      - metric: geometry/lr_times_hessian_max_eigval
-        title: Step Size times Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(H_t)$; the dashed line at 2 is the edge of stability.
-      - metric: geometry/lr_times_ntk_max_eigval_x2
-        title: Step Size times NTK Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(2\Theta_t)$; the dashed line at 2 is the catapult threshold.
-      - metric: geometry/lr_times_layer0_hessian_max_eigval
-        title: First Layer's Preconditioned Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(P_1^{1/2}H_{11}P_1^{1/2})$ for $W_1,b_1$ alone; at most the full sharpness.
-      - metric: geometry/lr_times_layer1_hessian_max_eigval
-        title: Second Layer's Preconditioned Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(P_2^{1/2}H_{22}P_2^{1/2})$ for $W_2,b_2$ alone; at most the full sharpness.
-      - metric: geometry/lr_times_layer0_ntk_max_eigval_x2
-        title: First Layer's Preconditioned NTK Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(\frac2n J_1P_1J_1^\top)$, the first layer's part of the kernel.
-      - metric: geometry/lr_times_layer1_ntk_max_eigval_x2
-        title: Second Layer's Preconditioned NTK Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(\frac2n J_2P_2J_2^\top)$, the second layer's part of the kernel.
-  - id: nfa
-    title: Neural Feature Ansatz
-    preamble: true
-    panels:
-      - metric: nfa/nfa_cosine
-        title: NFM/AGOP Cosine Similarity
-        text: $\cos(M,G_n)$, the Neural Feature Ansatz $M\propto G_n$.
-      - metric: nfa/nfm_cosine
-        title: NFM/Target AGOP Cosine Similarity
-        text: $\cos(M,G_n^{\ast})$.
-      - metric: nfa/mean_matched_alignment
-        title: NFM/AGOP Matched Eigenvector Alignment
-        text: $\frac1r\sum_X\langle m_{\sigma(X)},v_{n,X}\rangle^2$ with Hungarian matching $\sigma$.
-      - metric: nfa/wasserstein1_nfm_agop
-        title: NFM/AGOP Spectrum Wasserstein Distance
-        text: $W_1(M,G_n)$ between the normalized top-$r$ spectra.
-      - metric: agop/nuclear_ratio
-        title: AGOP to Target Nuclear Norm Ratio
-        text: $\mathrm{tr}(G_n)/\mathrm{tr}(G_n^{\ast})$, the network's gradient energy relative to the target's.
-      - metric: agop/participation_ratio_ratio
-        title: AGOP Eigenvalue Spread
-        text: $\mathrm{PR}(G_n)/\mathrm{PR}(G_n^{\ast})$, which is 1 when $G_n$ has the target's effective rank.
-  - id: subspace
+# Panel groups, by name: a section's `- panels: NAME` block shows one, and a video's `rows: NAME` plots
+# its metrics. The groups shared by several specs are in _project.yaml; one here of the same name
+# replaces the shared one.
+panels:
+  subspace:
     title: Subspace Alignment
     preamble: true
     panels:
@@ -122,41 +57,47 @@ groups: &report_groups
         log_y: true
         text: The number of top eigenvectors of $G_n$ it takes to hold span($U$), $r$ when recovered.
 
+# As in main.yaml; one column per d and one frame per n in the videos, at the lr the best standard
+# runs sat near.
 sections:
-  - group: sample-complexity-sweep
+  - runs: {group: sample-complexity-sweep}
     title: Sample Complexity Sweep
     text: Dimension $d$ against training-set size $n$, so $n/d$ runs from $2$ to $1024$.
-    color_by: data.n
-    filters: {data.d: 128, optim.lr: 2.0}
-    groups: *report_groups
+    controls: {color_by: data.n, filters: {data.d: 128, optim.lr: 2.0}}
+    blocks:
+      - divergence
+      - panels: generalization
+      - video: {name: sample-complexity-generalization, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, val_loss],
+                 cols: data.d, time: data.n, fixed: {optim.lr: 2.0}}
+      - panels: nfa
+      - video: {name: sample-complexity-nfa, rows: [loss, geometry/lr_times_hessian_max_eigval, nfa/nfa_cosine, nfa/mean_matched_alignment, nfa/wasserstein1_nfm_agop],
+                 cols: data.d, time: data.n, fixed: {optim.lr: 2.0}}
+      - panels: subspace
+      - video: {name: sample-complexity-subspace, rows: [loss, geometry/lr_times_hessian_max_eigval, subspace/nfm_subspace_dist_sq, subspace/agop_subspace_dist_sq, subspace/nfm_sin_max, subspace/agop_sin_max],
+                 cols: data.d, time: data.n, fixed: {optim.lr: 2.0}}
 
-# As in main.yaml, with d and n in place of the parameters this sweep holds fixed.
-# `sample_complexity` adds, for each of its metrics, the grid of the best run's value at every
-# (d, n), n*(d) (the smallest n that reaches the threshold) and the fit n* = C d^beta. It uses
-# the threshold, `better` and filters above it, so with every lr it is the best lr's n*.
-best_runs:
-  metric: subspace/nfm_subspace_dist_sq
-  better: below
-  threshold: 0.04
-  filters: {}
-  columns:
-    data.d: "$d$"
-    data.n: "$n$"
-    optim.lr: "$\\eta\\lambda_{\\max}(H_0)$"
-    lr_absolute: "$\\eta$"
-    hess_lambda0: "$\\lambda_{\\max}(H_0)$"
-    regime: regime
-    subspace/nfm_subspace_dist_sq: NFM
-    subspace/agop_subspace_dist_sq: AGOP
-    loss: train loss
-    val_loss: val loss
-  sample_complexity: [subspace/nfm_subspace_dist_sq, subspace/agop_subspace_dist_sq]
-
-# One column per d and one frame per n, at the lr the best standard runs sat near.
-videos:
-  - {section: sample-complexity-sweep/generalization, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, val_loss], cols: data.d, time: data.n,
-     fixed: {optim.lr: 2.0}, name: sample-complexity-generalization}
-  - {section: sample-complexity-sweep/nfa, rows: [loss, geometry/lr_times_hessian_max_eigval, nfa/nfa_cosine, nfa/mean_matched_alignment, nfa/wasserstein1_nfm_agop],
-     cols: data.d, time: data.n, fixed: {optim.lr: 2.0}, name: sample-complexity-nfa}
-  - {section: sample-complexity-sweep/subspace, rows: [loss, geometry/lr_times_hessian_max_eigval, subspace/nfm_subspace_dist_sq, subspace/agop_subspace_dist_sq, subspace/nfm_sin_max, subspace/agop_sin_max],
-     cols: data.d, time: data.n, fixed: {optim.lr: 2.0}, name: sample-complexity-subspace}
+# As in main.yaml, with d and n in place of the parameters this sweep holds fixed. Each grid is, for
+# its metric, the best run's value at every (d, n), n*(d) (`crossing`: the smallest n that reaches
+# the threshold) and the fit n* = C d^beta (`fit: power`). With every lr (no filter on it), it is the
+# best lr's n*.
+blocks:
+  - table:
+      metric: subspace/nfm_subspace_dist_sq
+      better: below
+      threshold: 0.04
+      filters: {}
+      columns:
+        data.d: "$d$"
+        data.n: "$n$"
+        optim.lr: "$\\eta\\lambda_{\\max}(H_0)$"
+        lr_absolute: "$\\eta$"
+        hess_lambda0: "$\\lambda_{\\max}(H_0)$"
+        regime: regime
+        subspace/nfm_subspace_dist_sq: NFM
+        subspace/agop_subspace_dist_sq: AGOP
+        loss: train loss
+        val_loss: val loss
+  - grid: {value: {best: subspace/nfm_subspace_dist_sq}, rows: data.d, cols: data.n, threshold: 0.04,
+           crossing: true, fit: power}
+  - grid: {value: {best: subspace/agop_subspace_dist_sq}, rows: data.d, cols: data.n, threshold: 0.04,
+           crossing: true, fit: power}

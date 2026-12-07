@@ -21,50 +21,11 @@ axes:
   model.init_parameterization: {name: "initialization"}
   optim.lr_parameterization:   {name: "learning rates"}
 
-groups: &report_groups
-  - id: dynamics
-    title: Loss and Sharpness
-    preamble: true
-    panels:
-      - metric: loss
-        title: Train Loss
-        log_y: true
-        text: $\frac1n\sum_i\big(f(x_i)-y_i\big)^2$ on the training inputs.
-      - metric: geometry/lr_times_hessian_max_eigval
-        title: Step Size times Preconditioned Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(P^{1/2}H_tP^{1/2})$; the dashed line at 2 is the edge of stability.
-      - metric: geometry/lr_times_ntk_max_eigval_x2
-        title: Step Size times Preconditioned NTK Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(\frac2n JPJ^\top)$; the dashed line at 2 is the catapult threshold.
-      - metric: geometry/lr_times_layer0_hessian_max_eigval
-        title: First Layer's Preconditioned Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(P_1^{1/2}H_{11}P_1^{1/2})$ for $W_1,b_1$ alone; at most the full sharpness.
-      - metric: geometry/lr_times_layer1_hessian_max_eigval
-        title: Second Layer's Preconditioned Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(P_2^{1/2}H_{22}P_2^{1/2})$ for $W_2,b_2$ alone; at most the full sharpness.
-      - metric: geometry/lr_times_layer0_ntk_max_eigval_x2
-        title: First Layer's Preconditioned NTK Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(\frac2n J_1P_1J_1^\top)$, the first layer's part of the kernel.
-      - metric: geometry/lr_times_layer1_ntk_max_eigval_x2
-        title: Second Layer's Preconditioned NTK Sharpness
-        log_y: true
-        hline: 2
-        text: $\eta\lambda_{\max}(\frac2n J_2P_2J_2^\top)$, the second layer's part of the kernel.
-      - metric: val_loss
-        title: Validation Loss
-        log_y: true
-        text: $\frac{1}{n_{\text{val}}}\sum_i\big(f(x_i)-f^{\ast}(x_i)\big)^2$ on held-out inputs with noiseless labels.
-  - id: subspace
+# Panel groups, by name: a section's `- panels: NAME` block shows one, and a video's `rows: NAME` plots
+# its metrics. The groups shared by several specs are in _project.yaml; one here of the same name
+# replaces the shared one.
+panels:
+  subspace:
     title: Subspace Alignment
     preamble: true
     panels:
@@ -82,29 +43,22 @@ groups: &report_groups
         title: AGOP Recovery Depth
         log_y: true
         text: The number of top eigenvectors of $G_n$ it takes to hold span($U$) to within the recovery threshold, $r$ when recovered.
-  - id: nfa
-    title: Neural Feature Ansatz
-    preamble: true
-    panels:
-      - metric: nfa/nfa_cosine
-        title: NFM/AGOP Cosine Similarity
-        text: $\cos(M,G_n)$, the Neural Feature Ansatz $M\propto G_n$.
-      - metric: nfa/mean_matched_alignment
-        title: NFM/AGOP Matched Eigenvector Alignment
-        text: All $d$ eigenvectors of $M$ matched to all $d$ of $G_n$; the mean overlap of the $r$ best pairs.
 
 sections:
-  - group: mup-ablation-sweep
+  - runs: {group: mup-ablation-sweep}
     title: µP Ablation
     text: The initialization and the learning rates against the learning rate.
-    color_by: optim.lr
-    filters: {model.init_parameterization: mup, optim.lr_parameterization: mup}
-    regime_map: true
-    groups: *report_groups
-
-# One video per initialization: a column per learning-rate parameterization, a frame per learning rate.
-videos:
-  - {section: mup-ablation-sweep/dynamics, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, subspace/nfm_subspace_dist_sq],
-     cols: optim.lr_parameterization, time: optim.lr, fixed: {model.init_parameterization: standard}, name: ablation-standard-init}
-  - {section: mup-ablation-sweep/dynamics, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, subspace/nfm_subspace_dist_sq],
-     cols: optim.lr_parameterization, time: optim.lr, fixed: {model.init_parameterization: mup}, name: ablation-mup-init}
+    controls: {color_by: optim.lr, filters: {model.init_parameterization: mup, optim.lr_parameterization: mup}}
+    blocks:
+      - divergence
+      # Every run's regime: one row per lr scan (the runs that differ only in the learning rate),
+      # one column per learning rate.
+      - grid: {value: regime, cols: optim.lr}
+      - panels: dynamics
+      # One video per initialization: a column per learning-rate parameterization, a frame per learning rate.
+      - video: {name: ablation-standard-init, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, subspace/nfm_subspace_dist_sq],
+                 cols: optim.lr_parameterization, time: optim.lr, fixed: {model.init_parameterization: standard}}
+      - video: {name: ablation-mup-init, rows: [loss, geometry/lr_times_hessian_max_eigval, geometry/lr_times_ntk_max_eigval_x2, subspace/nfm_subspace_dist_sq],
+                 cols: optim.lr_parameterization, time: optim.lr, fixed: {model.init_parameterization: mup}}
+      - panels: subspace
+      - panels: nfa-brief

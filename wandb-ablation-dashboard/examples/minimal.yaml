@@ -10,11 +10,12 @@ text: Training loss against the step, one curve per learning rate.
 wandb: {entity: YOUR-ENTITY, project: YOUR-PROJECT}
 
 sections:
-  - sweep: lr-sweep                 # a W&B sweep name or id; or `group:` for a W&B group
+  - runs: {sweep: lr-sweep}         # a W&B sweep name or id; or `group:` for a W&B group
     title: Learning rate
-    color_by: optim.lr              # a sweep axis
-    groups:
-      - title: Loss
-        panels:
-          - {metric: loss, title: Train Loss, log_y: true}
-          - {metric: val_loss, title: Validation Loss, log_y: true}
+    controls: {color_by: optim.lr}  # a sweep axis
+    blocks:
+      - panels:
+          title: Loss
+          panels:
+            - {metric: loss, title: Train Loss, log_y: true}
+            - {metric: val_loss, title: Validation Loss, log_y: true}
