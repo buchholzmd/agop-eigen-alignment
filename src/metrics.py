@@ -424,9 +424,15 @@ def fit_power_law(x, y, min_points=5, r2_min=0.98):
             "n_points": int(j - i)}
 
 
-def classify_regime(loss, sharpness=None, blowup=100.0, tol=1e-9, eos=1.9, sharpening=1.25, flat=0.05):
+def classify_regime(loss, sharpness=None, blowup=100.0, tol=1e-9, eos=1.9, sharpening=1.25, flat=0.05,
+                    floor=1e-6):
     """monotonic | catapult | diverged, and with `sharpness` also
     progressive sharpening | edge of stability.
+
+    A run diverged when its loss is not finite, or ends more than `blowup` times above its
+    minimum. The minimum is taken no lower than `floor` times the starting loss: a run that
+    converged to float precision jitters there by orders of magnitude (from a minimum of
+    exactly 0 any end is "above" it), and is not diverged.
 
     A catapult needs both a rise AND a recovery below the pre-rise loss. Without
     the recovery condition every diverging run also looks like a catapult.
@@ -447,7 +453,7 @@ def classify_regime(loss, sharpness=None, blowup=100.0, tol=1e-9, eos=1.9, sharp
     A catapult that later sharpens back to the edge of stability is labeled by its end.
     """
     loss = np.asarray(loss, dtype=float).ravel()
-    if not np.all(np.isfinite(loss)) or loss[-1] > blowup * np.nanmin(loss):
+    if not np.all(np.isfinite(loss)) or loss[-1] > blowup * max(np.nanmin(loss), floor * loss[0]):
         return "diverged"
     rises = np.where(np.diff(loss) > tol * np.maximum(1.0, np.abs(loss[:-1])))[0]
     recovered = len(rises) > 0 and loss[-1] < loss[rises[0]]
